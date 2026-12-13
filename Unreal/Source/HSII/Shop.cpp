@@ -318,32 +318,63 @@ void AShopPawn::BeginPlay(){
  WallAt(950,5400,500,20,Plaster);WallAt(700,5650,20,500,Plaster);WallAt(1200,5650,20,500,Plaster);
  WallAt(900,6600,600,20,Plaster);WallAt(600,6350,20,500,Plaster);WallAt(1200,6350,20,500,Plaster);
  Box({950,5650,-9},{5,5,.2},Tile);
+ // Furniture modelled in Blender (Tools/blender/flat_props.py, imported to /Game/Env/Flat). Origins sit on the
+ // floor, facing +X. Material slots are named for a finish and mapped to the game's own paints here.
+ auto Slate=Paint({.035,.04,.05},.6f),Fabric=Paint({.06,.075,.1},.85f),Linen=Paint({.5,.48,.43},.8f),DarkWood=Paint({.08,.035,.015},.5f);
+ auto Finish=[&](const FString& Slot)->UMaterialInterface*{
+  if(Slot.StartsWith(TEXT("DarkWood")))return DarkWood; if(Slot.StartsWith(TEXT("Wood")))return Wood;
+  if(Slot.StartsWith(TEXT("Fabric")))return Fabric; if(Slot.StartsWith(TEXT("Linen")))return Linen;
+  if(Slot.StartsWith(TEXT("Metal")))return Steel; if(Slot.StartsWith(TEXT("Glass")))return Ink;
+  if(Slot.StartsWith(TEXT("Screen")))return Screen; if(Slot.StartsWith(TEXT("Ceramic")))return Ivory;
+  if(Slot.StartsWith(TEXT("Door")))return Rust; if(Slot.StartsWith(TEXT("Lamp")))return Gold;
+  if(Slot.StartsWith(TEXT("Roof")))return Slate; if(Slot.StartsWith(TEXT("Wall")))return Brick;
+  return Plaster;
+ };
+ auto Prop=[&](const TCHAR* Name,FVector Pos,float Yaw,FVector Scale=FVector(1),bool Solid=true,const TMap<FString,UMaterialInterface*>& Over={})->AActor*{
+  UStaticMesh* Mesh=LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Env/Props/%s.%s"),Name,Name));
+  if(!Mesh){UE_LOG(LogTemp,Warning,TEXT("HSII: prop %s missing"),Name);return nullptr;}
+  auto A=GetWorld()->SpawnActor<AActor>();
+  auto M=NewObject<UStaticMeshComponent>(A);A->SetRootComponent(M);
+  M->SetStaticMesh(Mesh);
+  const auto& Slots=Mesh->GetStaticMaterials();
+  for(int32 i=0;i<Slots.Num();++i){
+   const FString Slot=Slots[i].MaterialSlotName.ToString();
+   UMaterialInterface* Mat=nullptr;
+   for(const auto& O:Over)if(Slot.StartsWith(O.Key))Mat=O.Value;
+   M->SetMaterial(i,Mat?Mat:Finish(Slot));
+  }
+  if(!Solid){M->SetCollisionEnabled(ECollisionEnabled::NoCollision);M->SetCastShadow(false);}
+  M->SetRelativeLocationAndRotation(Pos,FRotator(0,Yaw,0));M->SetRelativeScale3D(Scale);M->RegisterComponent();
+  return A;
+ };
+ Prop(TEXT("SM_Door"),{1395,6000,0},180);
  // Bedroom
- Box({-300,6190,25},{2,1.3,.5},Sheet);
- Detail({-380,6190,58},{.35,1.1,.15},Ivory);
- Box({100,5760,37},{1.4,.55,.75},Wood);
- Detail({100,5730,100},{.6,.04,.38},Screen);
+ if(!Prop(TEXT("SM_Bed"),{-290,6180,0},0))Box({-300,6190,25},{2,1.3,.5},Sheet);
+ if(!Prop(TEXT("SM_Desk"),{100,5760,0},90))Box({100,5760,37},{1.4,.55,.75},Wood);
  Detail({60,5790,77},{.08,.16,.02},Ice);
- Box({-375,5830,100},{.4,1.2,2},Wood);
- for(int k=0;k<4;++k)for(int b=0;b<6;++b)Detail({-350,5780.+b*20,30.+k*45},{.25,.12,.3},b%2?Rust:Ivory);
- // The window: the street below at night (the morning street art, almost blacked out), inside a frame.
+ if(!Prop(TEXT("SM_Bookshelf"),{-380,5830,0},0))Box({-375,5830,100},{.4,1.2,2},Wood);
+ Prop(TEXT("SM_Wardrobe"),{110,6250,0},-90);
+ // The window: the street below at night (the morning street art, almost blacked out), inside a sash frame.
  Detail({-100,6290,170},{1.6,.02,1.1},Picture(StreetArt,.06f));
- Detail({-100,6284,170},{1.66,.02,.04},Ink);Detail({-100,6284,170},{.04,.02,1.12},Ink);
- Detail({-100,6284,226},{1.7,.03,.06},Ink);Detail({-100,6284,114},{1.7,.03,.06},Ink);
+ if(!Prop(TEXT("SM_Window"),{-100,6292,38},-90,{1,1.35f,.85f})){
+  Detail({-100,6284,170},{1.66,.02,.04},Ink);Detail({-100,6284,170},{.04,.02,1.12},Ink);
+  Detail({-100,6284,226},{1.7,.03,.06},Ink);Detail({-100,6284,114},{1.7,.03,.06},Ink);
+ }
  Lamp({-100,6200,200},FLinearColor(.45,.55,.9),120,260);
  Detail({-160,5712,170},{1.1,.02,.62},Picture(HomeArt,.25f));
  // Hallway print of the street, and a coat rack by the door
  Detail({700,5912,170},{1.2,.02,.68},Picture(StreetArt,.3f));
  Detail({1360,5930,120},{.1,.1,2.4},Wood,Drum);
  // Kitchen
- Box({950,5440,45},{4.6,.45,.9},Steel);
- Box({1150,5460,95},{.7,.7,1.9},Ivory);
- Box({920,5650,38},{1.2,.8,.76},Wood);
- KitchenChair=Box({1030,5720,25},{.45,.45,.5},Wood);
+ if(!Prop(TEXT("SM_Kitchen"),{870,5435,0},90))Box({950,5440,45},{4.6,.45,.9},Steel);
+ if(!Prop(TEXT("SM_Fridge"),{1150,5440,0},90))Box({1150,5460,95},{.7,.7,1.9},Ivory);
+ if(!Prop(TEXT("SM_Table"),{920,5650,0},90))Box({920,5650,38},{1.2,.8,.76},Wood);
+ KitchenChair=Prop(TEXT("SM_Chair"),{1030,5720,0},0);
+ if(!KitchenChair)KitchenChair=Box({1030,5720,25},{.45,.45,.5},Wood);
  // Living room
- Box({900,6510,35},{2.2,.8,.7},Purple);
- Box({640,6350,40},{.4,1.6,.8},Wood);
- Detail({660,6350,110},{.04,1.1,.62},Screen);
+ if(!Prop(TEXT("SM_Sofa"),{900,6540,0},-90))Box({900,6510,35},{2.2,.8,.7},Purple);
+ if(!Prop(TEXT("SM_TV"),{630,6350,0},0)){Box({640,6350,40},{.4,1.6,.8},Wood);Detail({660,6350,110},{.04,1.1,.62},Screen);}
+ for(const FVector& At:{FVector(800,6000,310),FVector(-100,6000,310),FVector(950,5650,310)})Prop(TEXT("SM_Pendant"),At,0,FVector(1),false);
  Box({900,6350,20},{1,.6,.4},Wood);
  HallLight=Lamp({800,6000,280},FLinearColor(1,.78,.5),900,700);
  Lamp({-100,6000,280},FLinearColor(1,.7,.45),500,600);
@@ -366,18 +397,22 @@ void AShopPawn::BeginPlay(){
   const double X=-500.+i*210;
   if(s>0&&i==9)continue; // the school gate replaces one house
   if(++DoorNo>41)continue;
-  Detail({X,-6000+s*400.,150},{1.9,.3,3},(i+s)%3==0?Wall:(i+s)%3==1?Brick:Plaster);
-  Detail({X-40,-6000+s*383.,100},{.5,.05,2},Rust);
-  Detail({X+45,-6000+s*383.,190},{.5,.04,.5},(i*7+s)%4==0?Gold:Ink);
+  // Terraced house fronts from Blender (street_props.py), facing the road; a few windows lit.
+  UMaterialInterface* Front=(i+s)%3==0?Wall:(i+s)%3==1?Brick:Plaster;
+  if(!Prop(TEXT("SM_House"),{X,-6000+s*385.,0},s>0?-90.f:90.f,FVector(1),true,{{TEXT("Wall"),Front},{TEXT("Glass"),(i*7+s)%4==0?Gold:Ink}})){
+   Detail({X,-6000+s*400.,150},{1.9,.3,3},Front);
+   Detail({X-40,-6000+s*383.,100},{.5,.05,2},Rust);
+   Detail({X+45,-6000+s*383.,190},{.5,.04,.5},(i*7+s)%4==0?Gold:Ink);
+  }
  }
  Detail({1390,-5600,200},{2.2,.4,4},Ivory);
  Detail({1390,-5618,330},{1.4,.04,.3},Blue);
  Detail({1390,-5618,110},{1,.04,2.1},Steel);
  for(int i=0;i<6;++i){
   const double X=-300.+i*800;
-  Detail({X,-6330,180},{.08,.08,3.6},Steel,Drum);
-  Detail({X,-6300,355},{.25,.6,.1},Gold);
-  StreetLights.Add(Lamp({X,-6250,330},FLinearColor(1,.75,.45),1400,650));
+  const bool Modelled=Prop(TEXT("SM_StreetLamp"),{X,-6330,0},90)!=nullptr;
+  if(!Modelled){Detail({X,-6330,180},{.08,.08,3.6},Steel,Drum);Detail({X,-6300,355},{.25,.6,.1},Gold);}
+  StreetLights.Add(Lamp({X,-6258,Modelled?400.:330.},FLinearColor(1,.75,.45),1400,650));
  }
  Box({4140,-6000,135},{.2,1.6,2.7},Rust);
  Detail({4128,-6000,280},{.04,2.2,.35},Blue);
@@ -602,7 +637,7 @@ void AShopPawn::Tick(float Dt){
   BedScareDone=StreetScareDone=LibScareDone=false;ScareTime=DeathDelay=BreathClock=StreetDark=0;EndHunt(false);
   TorchDead=TorchBurst=TorchCharge=0;Overloaded=false;Torch->SetIntensity(1100);Torch->SetVisibility(true);
   for(auto& L:StreetLights)if(L)L->SetVisibility(true);
-  if(KitchenChair)KitchenChair->SetActorLocationAndRotation({1030,5720,25},FRotator::ZeroRotator);
+  if(KitchenChair)KitchenChair->SetActorLocationAndRotation({1030,5720,0},FRotator::ZeroRotator);
  }
  else if(Hit(EKeys::C)||Alt)Load(TEXT("HSII_auto"));
  else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top)){Panel=3;Row=0;SettingsReturn=1;}
@@ -770,7 +805,7 @@ void AShopPawn::Tick(float Dt){
    // The kitchen chair is pulled out from the table the moment you turn your back on it.
    if(State->Phone&&!ChairDone&&KitchenChair&&Me.X>700&&Me.X<1200&&Me.Y>5400&&Me.Y<5890&&Facing(KitchenChair->GetActorLocation())<0.f){
     ChairDone=true;
-    KitchenChair->SetActorLocationAndRotation({1075,5800,25},FRotator(0,35,0));
+    KitchenChair->SetActorLocationAndRotation({1075,5800,0},FRotator(0,35,0));
     Cue(TEXT("chair_squeaky"),KitchenChair->GetActorLocation());
    }
    // While the television is on, something stands in the corner. It is gone when you look straight at it.

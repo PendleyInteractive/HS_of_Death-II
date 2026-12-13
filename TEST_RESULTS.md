@@ -162,6 +162,20 @@ Not verified:
 - Scene audio, because automated runs use -nosound.
 - Choices other than the first option.
 - The placeholder file path, because every test run had the local story.json.
+## Blender-modelled flat and street on 2026-12-13 (Claude Code)
+
+Tools/blender/flat_props.py and street_props.py run in headless Blender 5.3.1 and export 16 meshes (furniture, a sash window, a door, a terraced house front and a street lamp). Unreal/import_props.py imports them into /Game/Env/Props, and that folder is always cooked. The game maps each material slot name to its own paints. If a prop is missing, the old box is used instead.
+
+| Check | Result |
+|---|---|
+| Import | 16 imported, 0 errors (Saved/Logs/ImportProps2.log) |
+| Run_Tests.bat | Exit 0. Route 131.2 s. Evidence/RunTests15.txt |
+| Packaged full cook | Package23 exit 0. The route succeeded in RenderedV9 in 130.3 s, with no "prop missing" warnings. |
+
+Reviewed packaged screenshots:
+- The hallway with the pendant and the front door (329).
+- The kitchen chair scare with the modelled chair (333).
+- The street of houses with lit windows and lamp posts (337).
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.
