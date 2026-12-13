@@ -4,3 +4,6 @@ desktop.ini
 .DS_Store
 *.log
 __pycache__/
+
+/LocalSources/
+/Evidence/

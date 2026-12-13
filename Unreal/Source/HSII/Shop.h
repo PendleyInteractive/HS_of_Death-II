@@ -1,0 +1,47 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/SaveGame.h"
+#include "Shop.generated.h"
+
+UCLASS()
+class UShopSave : public USaveGame {
+ GENERATED_BODY()
+public:
+ UPROPERTY(BlueprintReadOnly) int32 Stage=0;
+ UPROPERTY(BlueprintReadOnly) int32 Trust=0;
+ UPROPERTY() int32 Chimes=0;
+ UPROPERTY() FVector Position=FVector(0,0,100);
+};
+UCLASS()
+class AShopPawn : public ACharacter {
+ GENERATED_BODY()
+public:
+ AShopPawn();
+ virtual void Tick(float Dt) override;
+ virtual void BeginPlay() override;
+ UPROPERTY() TObjectPtr<UShopSave> State;
+ UPROPERTY() TObjectPtr<class USpotLightComponent> Torch;
+ UPROPERTY() TObjectPtr<class UPointLightComponent> Light;
+ UPROPERTY() TObjectPtr<AActor> Door;
+ FString Prompt,Message,Typed;
+ int32 Panel=1, Dial=0;
+ float Timer=0,Notice=0;
+ bool Steady=false;
+ void Save(const FString& Slot);
+ void Load(const FString& Slot);
+};
+UCLASS()
+class AShopHUD : public AHUD {
+ GENERATED_BODY()
+public:
+ virtual void DrawHUD() override;
+};
+UCLASS()
+class AShopMode : public AGameModeBase {
+ GENERATED_BODY()
+public:
+ AShopMode();
+};

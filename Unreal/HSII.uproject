@@ -1,0 +1,1 @@
+{"FileVersion":3,"EngineAssociation":"5.9","Modules":[{"Name":"HSII","Type":"Runtime"}],"Plugins":[{"Name":"EnhancedInput","Enabled":true},{"Name":"Niagara","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true,"TargetAllowList":["Editor"]}]}
