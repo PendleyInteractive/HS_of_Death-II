@@ -32,5 +32,16 @@ int main(){
  if(!ShopRules::Stunned(0)||!ShopRules::Stunned(2.9f)||ShopRules::Stunned(3)||ShopRules::Stunned(-1))return 18;
  // A chasing hunter beats walking (240) and loses to running (445).
  if(!(ShopRules::HunterSpeed(true)>240&&ShopRules::HunterSpeed(true)<445&&ShopRules::HunterSpeed(false)<240))return 19;
+ // The house: darkness drains sanity, the torch slows it, light holds it and steadies it to 65 only.
+ using namespace ShopRules;
+ if(!(SanityStep(50,false,false,1)<SanityStep(50,false,true,1)&&SanityStep(50,false,true,1)<50))return 20;
+ if(!(SanityStep(50,true,false,1)>50)||SanityStep(80,true,false,10)!=80.f||SanityStep(64.9f,true,false,10)!=65.f)return 21;
+ if(SanityStep(0.1f,false,false,5)!=0.f||Pills(90)!=100.f||Pills(10)!=40.f)return 22;
+ if(Tier(100)!=0||Tier(55)!=1||Tier(30)!=2||Tier(5)!=3)return 23;
+ for(int t=0;t<3;++t)if(!(DirectorGap(t+1)<DirectorGap(t)))return 24;
+ if(Battery(50,false,10)!=50.f||!(Battery(50,true,10)<50)||Battery(1,true,10)!=0.f)return 25;
+ if(!CanOverload(25)||CanOverload(24)||Overload(30)!=5.f||Overload(10)!=0.f)return 26;
+ if(!HuntStarts(19,120)||HuntStarts(21,500)||HuntStarts(5,60))return 27;
+ if(!(GhostSpeed(true)>240&&GhostSpeed(true)<445&&GhostSpeed(false)<240))return 28;
  return 0;
 }

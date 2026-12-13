@@ -26,4 +26,25 @@ constexpr float BreathLeft(float held){return held>=6.f?0.f:6.f-held;}
 constexpr bool Stunned(float since){return since>=0.f&&since<3.f;}
 // It patrols slowly. Chasing, it outpaces a walking player (240) but not a running one (445).
 constexpr float HunterSpeed(bool chasing){return chasing?290.f:120.f;}
+
+// THE HOUSE.
+// Sanity (0-100) drains in the dark, more slowly by torchlight. A lit room stops the drain and slowly
+// steadies the player, but only up to 65: past that only pills help.
+constexpr float SanityStep(float s,bool lit,bool torch,float dt){
+ const float n=lit?(s<65.f?(s+.25f*dt>65.f?65.f:s+.25f*dt):s):s-(torch?.35f:.9f)*dt;
+ return n<0.f?0.f:n>100.f?100.f:n;
+}
+constexpr float Pills(float s){return s+30.f>100.f?100.f:s+30.f;}
+// 0 calm, 1 uneasy, 2 haunted, 3 hunted. The house acts more often the lower it goes.
+constexpr int Tier(float s){return s>70.f?0:s>40.f?1:s>15.f?2:3;}
+constexpr float DirectorGap(int tier){return tier==0?28.f:tier==1?20.f:tier==2?13.f:9.f;}
+// The phone torch empties in 250 s of use. An overload costs a quarter of a charge.
+constexpr float Battery(float b,bool on,float dt){return on?(b-.4f*dt<0.f?0.f:b-.4f*dt):b;}
+constexpr float Overload(float b){return b-25.f<0.f?0.f:b-25.f;}
+constexpr bool CanOverload(float b){return b>=25.f;}
+// A hunt can start below 20 sanity once the last one is two minutes gone. It lasts 25 s.
+constexpr bool HuntStarts(float s,float sinceLast){return s<20.f&&sinceLast>=120.f;}
+constexpr float HuntLength(){return 25.f;}
+// The thing in the house drifts slower than a walk while searching, faster than a walk when it has you.
+constexpr float GhostSpeed(bool chasing){return chasing?300.f:110.f;}
 }

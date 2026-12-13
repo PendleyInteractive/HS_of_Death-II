@@ -27,6 +27,8 @@
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Components/ExponentialHeightFogComponent.h"
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl,HSII,"HSII");
 AShopMode::AShopMode(){ DefaultPawnClass=AShopPawn::StaticClass(); HUDClass=AShopHUD::StaticClass(); }
 AShopPawn::AShopPawn(){
@@ -40,9 +42,16 @@ AShopPawn::AShopPawn(){
  Cam->PostProcessSettings.AutoExposureBias=-1.6f;
  Torch=CreateDefaultSubobject<USpotLightComponent>("Torch"); Torch->SetupAttachment(Cam);
  // A phone torch, held low and to the right.
- Torch->SetRelativeLocation(FVector(12,14,-16)); Torch->Intensity=1100; Torch->AttenuationRadius=1450;
+ Torch->SetRelativeLocation(FVector(12,14,-16)); Torch->Intensity=4500; Torch->AttenuationRadius=1450;
  Torch->SetOuterConeAngle(26);
- Torch->SetCastShadows(false);
+ // Shadows and a visible beam in the fog: the torch is the main light most of the time.
+ Torch->SetCastShadows(true); Torch->SetVolumetricScatteringIntensity(2.5f);
+ // Film look: grain, vignette, a little fringe and bloom. The house adds more as sanity drops.
+ auto& PP=Cam->PostProcessSettings;
+ PP.bOverride_FilmGrainIntensity=true; PP.FilmGrainIntensity=.22f;
+ PP.bOverride_VignetteIntensity=true; PP.VignetteIntensity=.55f;
+ PP.bOverride_SceneFringeIntensity=true; PP.SceneFringeIntensity=.35f;
+ PP.bOverride_BloomIntensity=true; PP.BloomIntensity=.7f;
  GetCharacterMovement()->MaxWalkSpeed=250;
 }
 void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
@@ -58,6 +67,11 @@ void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
  else if(Name==TEXT("breathing"))Caption=TEXT("[Breathing, not yours]");
  else if(Name==TEXT("stinger_slam"))Caption=TEXT("[Bang]");
  else if(Name==TEXT("whisper_found"))Caption=TEXT("[Whisper: found you]");
+ else if(Name==TEXT("footsteps_slow"))Caption=TEXT("[Slow footsteps]");
+ else if(Name==TEXT("heartbeat_slow"))Caption=TEXT("[Your heartbeat]");
+ else if(Name==TEXT("thud_01"))Caption=TEXT("[Thud]");
+ else if(Name==TEXT("glass_break_01"))Caption=TEXT("[Glass breaks]");
+ else if(Name==TEXT("stinger_braam"))Caption=TEXT("[A low blare]");
  else Caption=TEXT("[Click]");
  CaptionTime=1.5f;
  if(auto Sound=Sounds.Find(Name); Sound && Volume>0)
@@ -90,7 +104,8 @@ void AShopPawn::BeginPlay(){
  Spatial->Attenuation.AttenuationShapeExtents=FVector(200,0,0);
  Spatial->Attenuation.FalloffDistance=1500;
  for(const TCHAR* Key:{TEXT("footsteps_normal"),TEXT("clock_chime"),TEXT("knock_three"),TEXT("door_open_creaky"),TEXT("heartbeat_fast"),TEXT("whisper_behind"),TEXT("clock_tick_tock_01"),
-  TEXT("cellphone_ring"),TEXT("static_burst"),TEXT("door_close"),TEXT("chair_squeaky"),TEXT("breathing"),TEXT("stinger_slam"),TEXT("whisper_found")}){
+  TEXT("cellphone_ring"),TEXT("static_burst"),TEXT("door_close"),TEXT("chair_squeaky"),TEXT("breathing"),TEXT("stinger_slam"),TEXT("whisper_found"),
+  TEXT("footsteps_slow"),TEXT("heartbeat_slow"),TEXT("thud_01"),TEXT("glass_break_01"),TEXT("stinger_braam")}){
   const FString Path=FString(TEXT("/Game/Archive/game/audio/sfx/"))+Key;
   if(FPackageName::DoesPackageExist(Path)){
    if(auto Sound=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Key))) Sounds.Add(FName(Key),Sound);
@@ -122,8 +137,23 @@ void AShopPawn::BeginPlay(){
   Mat->SetScalarParameterValue(TEXT("Rough"),Rough);
   return Mat;
  };
- auto Wall=Paint({.13,.19,.17}), Floor=Paint({.12,.13,.13},.23f);
- auto Steel=Paint({.045,.055,.06},.35f),Wood=Paint({.23,.095,.04});
+ // Textured surfaces: Blender-baked colour, roughness and normal maps (Tools/blender/textures.py), projected
+ // in world space by M_Surface (Unreal/make_surfaces.py), so boxes and props need no UVs. Size is cm per tile.
+ auto SurfBase=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Env/M_Surface.M_Surface"));
+ auto Surface=[&](const TCHAR* Tex,FLinearColor Tint,float Size,float Rough=1.f)->UMaterialInstanceDynamic*{
+  if(!SurfBase)return Paint(Tint*.3f,.7f);
+  auto T=[&](const TCHAR* Suffix){return LoadObject<UTexture2D>(nullptr,*FString::Printf(TEXT("/Game/Env/Textures/T_%s_%s.T_%s_%s"),Tex,Suffix,Tex,Suffix));};
+  auto Mat=UMaterialInstanceDynamic::Create(SurfBase,this);
+  Mat->SetTextureParameterValue(TEXT("Color"),T(TEXT("C")));
+  Mat->SetTextureParameterValue(TEXT("Rough"),T(TEXT("R")));
+  Mat->SetTextureParameterValue(TEXT("Normal"),T(TEXT("N")));
+  Mat->SetVectorParameterValue(TEXT("Tint"),Tint);
+  Mat->SetScalarParameterValue(TEXT("Size"),Size);
+  Mat->SetScalarParameterValue(TEXT("RoughScale"),Rough);
+  return Mat;
+ };
+ auto Wall=Surface(TEXT("Wallpaper"),{.55,.7,.65},170), Floor=Surface(TEXT("Tiles"),{.45,.47,.47},160,.6f);
+ auto Steel=Paint({.045,.055,.06},.35f),Wood=Surface(TEXT("Wood"),{1,1,1},120);
  auto Ivory=Paint({.68,.61,.42}),Rust=Paint({.33,.06,.024},.43f);
  auto Gold=Paint({.91,.47,.12},.4f,.18f),Ink=Paint({.012,.018,.026});
  auto Blue=Paint({.04,.38,.9},.4f,1.2f),Ice=Paint({.6,.95,1},.4f,4);
@@ -291,7 +321,7 @@ void AShopPawn::BeginPlay(){
   auto A=GetWorld()->SpawnActor<AActor>();
   auto L=NewObject<UPointLightComponent>(A); A->SetRootComponent(L);
   L->SetWorldLocation(Pos);L->SetLightColor(Color);L->SetIntensity(Intensity);L->SetAttenuationRadius(Radius);
-  L->SetCastShadows(false);L->RegisterComponent();
+ L->SetCastShadows(true);L->SetVolumetricScatteringIntensity(.6f);L->RegisterComponent();
   return L;
  };
  // Axis-aligned wall from its centre and footprint (x length, y length), 300 high.
@@ -303,9 +333,9 @@ void AShopPawn::BeginPlay(){
   Mat->SetTextureParameterValue(TEXT("Art"),Tex);Mat->SetScalarParameterValue(TEXT("Dim"),Dim);
   return Mat;
  };
- auto Plaster=Paint({.42,.4,.36}),Carpet=Paint({.1,.12,.16},.9f),Tile=Paint({.36,.37,.36},.3f);
+ auto Plaster=Surface(TEXT("Plaster"),{.8,.77,.72},300),Carpet=Surface(TEXT("Carpet"),{1,1,1},180),Tile=Surface(TEXT("Tiles"),{.8,.82,.8},120,.7f);
  auto Sheet=Paint({.12,.3,.18}),Purple=Paint({.16,.07,.12}),Screen=Paint({.05,.1,.16},.2f,.8f);
- auto Navy=Paint({.03,.07,.2},.55f),Asphalt=Paint({.05,.05,.055},.8f),Brick=Paint({.2,.09,.06});
+ auto Navy=Paint({.03,.07,.2},.55f),Asphalt=Surface(TEXT("Concrete"),{.3,.3,.32},400),Brick=Surface(TEXT("Brick"),{.9,.85,.8},110);
 
  // HOME: bedroom, hallway, kitchen and living room around y=6000. Front door at the east end of the hall.
  Box({500,6000,-10},{20,14,.2},Carpet);
@@ -320,7 +350,7 @@ void AShopPawn::BeginPlay(){
  Box({950,5650,-9},{5,5,.2},Tile);
  // Furniture modelled in Blender (Tools/blender/flat_props.py, imported to /Game/Env/Flat). Origins sit on the
  // floor, facing +X. Material slots are named for a finish and mapped to the game's own paints here.
- auto Slate=Paint({.035,.04,.05},.6f),Fabric=Paint({.06,.075,.1},.85f),Linen=Paint({.5,.48,.43},.8f),DarkWood=Paint({.08,.035,.015},.5f);
+ auto Slate=Paint({.035,.04,.05},.6f),Fabric=Surface(TEXT("Fabric"),{.3,.36,.5},60),Linen=Surface(TEXT("Fabric"),{1.7,1.65,1.5},60),DarkWood=Surface(TEXT("Wood"),{.45,.4,.38},120);
  auto Finish=[&](const FString& Slot)->UMaterialInterface*{
   if(Slot.StartsWith(TEXT("DarkWood")))return DarkWood; if(Slot.StartsWith(TEXT("Wood")))return Wood;
   if(Slot.StartsWith(TEXT("Fabric")))return Fabric; if(Slot.StartsWith(TEXT("Linen")))return Linen;
@@ -454,6 +484,160 @@ void AShopPawn::BeginPlay(){
  L->SetWorldLocation({i*900.,0,320}); L->SetLightColor(i?FLinearColor(1,.12,.04):FLinearColor(.35,.58,1));
  L->SetIntensity(i?1600:3400); L->SetAttenuationRadius(950); L->RegisterComponent(); Light=L;
  }
+ // First person: the hidden body must not shadow the torch held at eye level.
+ for(UStaticMeshComponent* M:Parts)if(M)M->SetCastShadow(false);
+ // Fog everywhere, with volumetric scattering so torch and lamp beams show.
+ if(auto FogActor=GetWorld()->SpawnActor<AExponentialHeightFog>(FVector(0,0,-600),FRotator::ZeroRotator)){
+  auto Fog=FogActor->GetComponent();
+  Fog->SetFogDensity(.03f);Fog->SetFogHeightFalloff(.05f);
+  Fog->SetFogInscatteringColor(FLinearColor(.012f,.015f,.02f));
+  Fog->SetVolumetricFog(true);Fog->SetVolumetricFogScatteringDistribution(.5f);
+  Fog->SetVolumetricFogAlbedo(FColor(200,205,215));Fog->SetVolumetricFogExtinctionScale(1.2f);
+ }
+
+ // THE HOUSE (y about 20000). Ground floor z 0, upper floor z 340, basement z -340.
+ // Local x runs -850..850 (front door at +x), local y -600..600 (corridor -100..100, north rooms above).
+ {
+ const double HY=HouseY;
+ auto V=[HY](double X,double Y,double Z){return FVector(X,HY+Y,Z);};
+ auto PaperG=Surface(TEXT("Wallpaper"),{.95,.85,.7},170),PaperU=Surface(TEXT("Wallpaper"),{.7,.78,.95},170);
+ auto HPlaster=Surface(TEXT("Plaster"),{.85,.83,.79},300),Boards=Surface(TEXT("FloorBoards"),{1,1,1},260);
+ auto Rug=Surface(TEXT("Carpet"),{1.3,.75,.6},200),HTiles=Surface(TEXT("Tiles"),{.9,.95,.95},110,.7f);
+ auto Cellar=Surface(TEXT("Concrete"),{.75,.75,.73},300),CellarWall=Surface(TEXT("Brick"),{.6,.55,.5},110);
+ // A wall from (X0,Y0) to (X1,Y1) in local coordinates, 20 thick, H tall from Z.
+ auto Seg=[&](double X0,double Y0,double X1,double Y1,double Z,UMaterialInterface* M,double H=320.){
+  const double LX=FMath::Abs(X1-X0),LY=FMath::Abs(Y1-Y0);
+  if(LX<1&&LY<1)return;
+  HouseActors.Add(Box(V((X0+X1)/2,(Y0+Y1)/2,Z+H/2),{FMath::Max(LX,20.)/100,FMath::Max(LY,20.)/100,H/100},M));
+ };
+ // Walls along x (at local y) and along y (at local x) with 100 cm doorways, lintel above 215 cm.
+ auto WallX=[&](double Y,double X0,double X1,double Z,UMaterialInterface* M,TArray<double> Doors){
+  double At=X0;for(double D:Doors){Seg(At,Y,D-50,Y,Z,M);Seg(D-50,Y,D+50,Y,Z+215,M,105);At=D+50;}Seg(At,Y,X1,Y,Z,M);
+ };
+ auto WallY=[&](double X,double Y0,double Y1,double Z,UMaterialInterface* M,TArray<double> Doors){
+  double At=Y0;for(double D:Doors){Seg(X,At,X,D-50,Z,M);Seg(X,D-50,X,D+50,Z+215,M,105);At=D+50;}Seg(X,At,X,Y1,Z,M);
+ };
+ auto Slab=[&](double X0,double X1,double Y0,double Y1,double Top,double T,UMaterialInterface* M){
+  HouseActors.Add(Box(V((X0+X1)/2,(Y0+Y1)/2,Top-T/2),{(X1-X0)/100,(Y1-Y0)/100,T/100},M));
+ };
+ auto Put=[&](const TCHAR* Name,FVector At,float Yaw,FVector Scale=FVector(1),bool Solid=true)->AActor*{
+  AActor* A=Prop(Name,At,Yaw,Scale,Solid);if(A)HouseActors.Add(A);return A;
+ };
+ // Floors and ceilings. Holes: basement stairs (x 100..640, y -580..-420), stairwell (x 290..850, y -300..-100).
+ Slab(-850,850,-600,600,-340,20,Cellar);
+ Slab(-850,100,-600,600,0,20,Boards);Slab(640,850,-600,600,0,20,Boards);
+ Slab(100,640,-420,600,0,20,Boards);Slab(100,640,-600,-580,0,20,Boards);
+ Slab(-850,-300,100,600,.6,.6,HTiles); // kitchen tiles
+ for(double Top:{330.,340.}){
+  UMaterialInterface* M=Top<335?static_cast<UMaterialInterface*>(HPlaster):Boards;
+  Slab(-850,290,-600,600,Top,10,M);Slab(290,850,-100,600,Top,10,M);Slab(290,850,-600,-300,Top,10,M);
+ }
+ Slab(-850,850,-600,600,680,20,HPlaster);
+ Slab(200,850,100,600,340.6,.6,Rug);Slab(-300,200,100,600,340.6,.6,Rug);Slab(-850,-300,100,600,340.6,.6,HTiles);
+ // Ground floor walls.
+ WallX(-600,-850,850,0,PaperG,{});WallX(600,-850,850,0,PaperG,{});WallY(-850,-600,600,0,PaperG,{});WallY(850,-600,600,0,PaperG,{});
+ WallX(100,-850,850,0,PaperG,{-575,-50,525});WallX(-100,-850,0,0,PaperG,{-625,-200});
+ WallY(-300,100,600,0,PaperG,{});WallY(200,100,600,0,PaperG,{});WallY(-400,-600,-100,0,PaperG,{});WallY(0,-600,-100,0,PaperG,{});
+ // Upper floor walls.
+ WallX(-600,-850,850,340,PaperU,{});WallX(600,-850,850,340,PaperU,{});WallY(-850,-600,600,340,PaperU,{});WallY(850,-600,600,340,PaperU,{});
+ WallX(100,-850,850,340,PaperU,{-575,-50,525});WallX(-100,-850,0,340,PaperU,{-400});
+ WallY(-300,100,600,340,PaperU,{});WallY(200,100,600,340,PaperU,{});WallY(0,-600,-100,340,PaperU,{});
+ WallX(-300,290,850,340,PaperU,{});WallY(290,-600,-300,340,PaperU,{-450});
+ // Basement walls and pillars.
+ WallX(-600,-850,850,-340,CellarWall,{});WallX(600,-850,850,-340,CellarWall,{});WallY(-850,-600,600,-340,CellarWall,{});WallY(850,-600,600,-340,CellarWall,{});
+ for(double X:{-300.,300.})HouseActors.Add(Box(V(X,0,-180),{.3,.3,3.2},Cellar));
+ // Stairs (17 steps, 3.4 m over 5.1 m) and banisters.
+ Put(TEXT("SM_Stairs"),V(800,-210,0),180);
+ Put(TEXT("SM_Stairs"),V(610,-500,-340),180);
+ for(int i=0;i<6;++i)Put(TEXT("SM_Railing"),V(150+i*100,-420,0),90);
+ Put(TEXT("SM_Railing"),V(645,-500,0),0);
+ for(int i=0;i<6;++i)Put(TEXT("SM_Railing"),V(340+i*100,-100,340),90);
+ // Rooms, lights and switches. Order is the save bitmask order.
+ auto Room=[&](const TCHAR* Name,FBox B,FVector LampAt,FVector Switch,bool Pendant=true,FBox B2=FBox(ForceInit)){
+  FHouseRoom R;R.Name=Name;R.Box=B;R.Box2=B2;R.Switch=Switch;
+  R.Lamp=Lamp(LampAt,FLinearColor(1,.72,.42),2200,950);R.Lamp->SetVisibility(false);
+  if(Pendant)Put(TEXT("SM_Pendant"),LampAt+FVector(0,0,20),0,FVector(1),false);
+  Rooms.Add(R);
+ };
+ auto RB=[&](double X0,double X1,double Y0,double Y1,double Z0,double Z1){return FBox(V(X0,Y0,Z0),V(X1,Y1,Z1));};
+ const double G0=-20,G1=330,U0=330,U1=690,B0=-360,B1=-20;
+ Room(TEXT("hall"),RB(-850,850,-100,100,G0,G1),V(300,0,300),V(780,88,130));
+ Room(TEXT("kitchen"),RB(-850,-300,100,600,G0,G1),V(-575,350,300),V(-505,112,130));
+ Room(TEXT("dining room"),RB(-300,200,100,600,G0,G1),V(-50,350,300),V(20,112,130));
+ Room(TEXT("living room"),RB(200,850,100,600,G0,G1),V(525,350,300),V(595,112,130));
+ Room(TEXT("utility room"),RB(-850,-400,-600,-100,G0,G1),V(-625,-350,300),V(-555,-112,130));
+ Room(TEXT("study"),RB(-400,0,-600,-100,G0,G1),V(-200,-350,300),V(-130,-112,130));
+ Room(TEXT("stairwell"),RB(0,850,-600,-100,G0,G1),V(450,-350,300),V(12,-150,130));
+ Room(TEXT("landing"),RB(-850,850,-100,100,U0,U1),V(150,0,640),V(250,88,470),true,RB(0,290,-600,-100,U0,U1));
+ Room(TEXT("bathroom"),RB(-850,-300,100,600,U0,U1),V(-575,350,640),V(-505,112,470));
+ Room(TEXT("child's room"),RB(-300,200,100,600,U0,U1),V(-50,350,640),V(20,112,470));
+ Room(TEXT("bedroom"),RB(200,850,100,600,U0,U1),V(525,350,640),V(595,112,470));
+ Room(TEXT("office"),RB(-850,0,-600,-100,U0,U1),V(-425,-350,640),V(-330,-112,470));
+ Room(TEXT("box room"),RB(290,850,-600,-300,U0,U1),V(570,-450,640),V(302,-380,470));
+ Room(TEXT("basement"),RB(-850,850,-600,600,B0,B1),V(0,0,-60),V(700,-588,-210),false);
+ Rooms.Last().Lamp->SetAttenuationRadius(1600);Rooms.Last().Lamp->SetLightColor(FLinearColor(.85,.9,1));
+ for(const auto& R:Rooms)HouseActors.Add(Box(R.Switch,{.06,.06,.1},Ivory,nullptr,false));
+ // Doors: hinged leaves that open, close and slam. X-wall doors swing into the room (north +, south -).
+ auto DoorX=[&](double X,double Y,double Z,double Side,bool Open){
+  FHouseDoor D;D.Hinge=V(X-43,Y,Z);D.Closed=-90;D.Swing=90*Side;D.Open=D.Target=Open?1.f:0.f;
+  D.Leaf=Put(TEXT("SM_DoorLeaf"),D.Hinge,D.Closed+D.Swing*D.Open);
+  if(D.Leaf)HDoors.Add(D);
+ };
+ DoorX(-575,100,0,1,true);DoorX(-50,100,0,1,true);DoorX(525,100,0,1,true);DoorX(-625,-100,0,-1,false);DoorX(-200,-100,0,-1,false);
+ DoorX(-575,100,340,1,false);DoorX(-50,100,340,1,false);DoorX(525,100,340,1,true);DoorX(-400,-100,340,-1,false);
+ {FHouseDoor D;D.Hinge=V(290,-493,340);D.Closed=0;D.Swing=-90;D.Leaf=Put(TEXT("SM_DoorLeaf"),D.Hinge,0);if(D.Leaf)HDoors.Add(D);}
+ Put(TEXT("SM_Door"),V(838,0,0),180);
+ // Windows onto the night street: the sash frame stands proud of the wall face, the pane shows the street.
+ UMaterialInterface* NightPane=Picture(StreetArt,.05f);
+ auto Window=[&](double X,double Y,double Z,float Yaw){
+  const FVector In=FRotator(0,Yaw,0).Vector();
+  if(AActor* A=Prop(TEXT("SM_Window"),V(X,Y,Z)+In*6,Yaw,{1,1.35f,.85f},true,{{TEXT("Glass"),NightPane}}))HouseActors.Add(A);
+ };
+ Window(700,590,38,-90);Window(-80,-590,38,90);Window(700,590,378,-90);Window(-575,590,378,-90);Window(-425,-590,378,90);Window(-840,350,38,0);
+ // Furniture, ground floor.
+ Put(TEXT("SM_Kitchen"),V(-575,561,0),-90);Put(TEXT("SM_Fridge"),V(-345,560,0),-90);
+ Put(TEXT("SM_Table"),V(-575,320,0),0);Put(TEXT("SM_Chair"),V(-660,320,0),0);Put(TEXT("SM_Chair"),V(-490,320,0),180);
+ Put(TEXT("SM_Table"),V(-50,350,0),90);Put(TEXT("SM_Chair"),V(-50,265,0),90);Put(TEXT("SM_Chair"),V(-50,435,0),-90);
+ HouseActors.Add(Box(V(-50,588,170),{.9,.02,.6},Picture(HomeArt,.35f),nullptr,false));
+ Put(TEXT("SM_Sofa"),V(525,540,0),-90);Put(TEXT("SM_TV"),V(820,330,0),180);Put(TEXT("SM_Table"),V(525,330,0),0,{.7f,.6f,.55f});
+ Put(TEXT("SM_Landline"),V(650,80,0),-90);
+ HouseActors.Add(Box(V(-300,88,170),{.8,.02,.5},Picture(FlatArt,.3f),nullptr,false));
+ Put(TEXT("SM_Boiler"),V(-840,-350,0),0);Put(TEXT("SM_Crate"),V(-500,-520,0),12);Put(TEXT("SM_Crate"),V(-780,-200,0),-8);
+ Put(TEXT("SM_Wardrobe"),V(-700,-570,0),90);
+ Put(TEXT("SM_Desk"),V(-200,-560,0),90);Put(TEXT("SM_Bookshelf"),V(-385,-350,0),0);Put(TEXT("SM_Chair"),V(-200,-480,0),-90);
+ // Upper floor.
+ Put(TEXT("SM_Bed"),V(720,400,340),180);Put(TEXT("SM_Wardrobe"),V(240,450,340),0);Put(TEXT("SM_Desk"),V(450,560,340),-90);
+ Put(TEXT("SM_Bed"),V(-180,480,340),0,{.85f,.9f,1});Put(TEXT("SM_Wardrobe"),V(170,250,340),180);Put(TEXT("SM_Bookshelf"),V(-50,585,340),-90);
+ Put(TEXT("SM_Bath"),V(-575,560,340),0);Put(TEXT("SM_Basin"),V(-840,300,340),0);
+ Put(TEXT("SM_Desk"),V(-425,-560,340),90);Put(TEXT("SM_Bookshelf"),V(-835,-350,340),0);Put(TEXT("SM_Crate"),V(-150,-500,340),20);
+ Put(TEXT("SM_Crate"),V(500,-500,340),0);Put(TEXT("SM_Crate"),V(700,-450,340),25);
+ // Basement.
+ Put(TEXT("SM_FuseBox"),V(-840,-100,-340),0);Put(TEXT("SM_Boiler"),V(-840,300,-340),0);
+ Put(TEXT("SM_Crate"),V(-780,120,-340),0);Put(TEXT("SM_Crate"),V(300,400,-340),10);Put(TEXT("SM_Crate"),V(450,450,-340),35);
+ Put(TEXT("SM_Crate"),V(-300,-450,-340),-15);Put(TEXT("SM_Crate"),V(-500,500,-340),5);Put(TEXT("SM_Bookshelf"),V(835,200,-340),180);
+ PhoneAt=V(650,60,0);FuseAt=V(-790,-100,-340);DrawerAt=V(450,510,340);
+ // Hiding places: three wardrobes. You look out through the gap in the doors.
+ HideSpots.Add({V(-700,-460,92),V(-700,-565,92),90});
+ HideSpots.Add({V(340,450,432),V(245,450,432),0});
+ HideSpots.Add({V(70,250,432),V(165,250,432),180});
+ // Candles: the only places to save. Each throws a small warm light.
+ for(const FVector& At:{V(525,330,42),V(400,555,417),V(450,450,-258)}){
+  Candles.Add(At);Put(TEXT("SM_Candle"),At,0,FVector(1),false);
+  auto L=Lamp(At+FVector(0,0,24),FLinearColor(1,.55,.25),160,380);L->SetCastShadows(false);
+ }
+ // Things to find. Pills steady you, batteries charge the phone, three things belong in the drawer.
+ auto Item=[&](const TCHAR* Id,const TCHAR* Name,FVector At,int32 Kind,AActor* Look){FHouseItem I;I.Id=Id;I.Name=Name;I.Pos=At;I.Kind=Kind;I.Actor=Look;Items.Add(I);if(Look)HouseActors.Add(Look);};
+ Item(TEXT("pills_0"),TEXT("pills"),V(-830,300,430),0,Prop(TEXT("SM_Pills"),V(-830,300,430),0,FVector(1),false));
+ Item(TEXT("pills_1"),TEXT("pills"),V(-60,380,342),0,Prop(TEXT("SM_Pills"),V(-60,380,342),0,FVector(1),false));
+ Item(TEXT("pills_2"),TEXT("pills"),V(-300,-450,-260),0,Prop(TEXT("SM_Pills"),V(-300,-450,-260),0,FVector(1),false));
+ Item(TEXT("battery_0"),TEXT("battery pack"),V(-500,-520,82),1,Box(V(-500,-520,84),{.1,.06,.03},Gold,nullptr,false));
+ Item(TEXT("battery_1"),TEXT("battery pack"),V(-150,-500,422),1,Box(V(-150,-500,424),{.1,.06,.03},Gold,nullptr,false));
+ Item(TEXT("photo"),TEXT("photograph"),V(-575,330,77),2,Box(V(-575,330,77),{.18,.12,.01},Picture(KitchenArt,.5f),nullptr,false));
+ Item(TEXT("card"),TEXT("blue card"),V(-200,-545,77),2,Box(V(-200,-545,77),{.1,.06,.005},Blue,nullptr,false));
+ Item(TEXT("key"),TEXT("meter key"),V(-780,120,-258),2,Box(V(-780,120,-258),{.08,.03,.012},Gold,nullptr,false));
+ // The thing in the house, and the figure that is only there when you are not looking straight at it.
+ Ghost=Figure(V(0,0,-5000));Peeker=Figure(V(0,0,-5000));
+ }
 }
 void AShopPawn::Save(const FString& Slot){
  State->Position=GetActorLocation();
@@ -467,6 +651,7 @@ void AShopPawn::Load(const FString& Slot){
  if(Hunt||Hidden){SetActorEnableCollision(true);GetCharacterMovement()->SetMovementMode(MOVE_Walking);}
  EndHunt(false);LibScareDone=false;
  SetActorLocation(S->Position,false,nullptr,ETeleportType::TeleportPhysics);
+ if(S->House)ApplyHouse();
  if(Stalker){Stalker->SetActorHiddenInGame(true);Stalker->SetActorLocation({420,0,0});}
 }
 void AShopPawn::SaveSettings(){
@@ -630,14 +815,18 @@ void AShopPawn::Tick(float Dt){
  const double DoorHeight=(State->Stage==2||State->Stage==3)?650.:135.;
  if(Door->GetActorLocation().Z!=DoorHeight)Door->SetActorLocation({400,0,DoorHeight});
  if(Panel==1){
- if(Use){
+ // Enter / A: the house (new game). P: the original corner-shop prototype route.
+ if(Use||Hit(EKeys::P)){
+  const bool HouseGame=!Hit(EKeys::P);
   State=NewObject<UShopSave>(this);SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
   Panel=2;Dial=0;Timer=0;DeathReason.Empty();C->SetControlRotation(FRotator::ZeroRotator);
   ApparitionDone=TvDone=ChairDone=BreathDone=GlimpseDone=false;HallFlicker=TvTime=CardTime=0;PhoneRing=1.5f;
   BedScareDone=StreetScareDone=LibScareDone=false;ScareTime=DeathDelay=BreathClock=StreetDark=0;EndHunt(false);
-  TorchDead=TorchBurst=TorchCharge=0;Overloaded=false;Torch->SetIntensity(1100);Torch->SetVisibility(true);
+  TorchDead=TorchBurst=TorchCharge=0;Overloaded=false;Torch->SetIntensity(4500);Torch->SetVisibility(true);
   for(auto& L:StreetLights)if(L)L->SetVisibility(true);
   if(KitchenChair)KitchenChair->SetActorLocationAndRotation({1030,5720,0},FRotator::ZeroRotator);
+  View->PostProcessSettings.bOverride_ColorSaturation=false;View->PostProcessSettings.VignetteIntensity=.55f;View->PostProcessSettings.FilmGrainIntensity=.22f;View->PostProcessSettings.SceneFringeIntensity=.35f;
+  if(HouseGame)StartHouse();
  }
  else if(Hit(EKeys::C)||Alt)Load(TEXT("HSII_auto"));
  else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top)){Panel=3;Row=0;SettingsReturn=1;}
@@ -660,12 +849,12 @@ void AShopPawn::Tick(float Dt){
   else if(Use){if(!Story.Step())Panel=0;}
   else if(Back){while(Story.Step()&&!Story.Options.Num()){} if(!Story.Active())Panel=0;}
   PumpStoryAudio();
-  if(!Panel&&State->Stage!=3)Save(TEXT("HSII_auto"));
+  if(!Panel&&State->Stage!=3&&!State->House)Save(TEXT("HSII_auto"));
   return;}
  if(Panel==8){
   if(Use)Panel=0;
   else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top)){Panel=3;Row=0;SettingsReturn=8;}
-  else if(Hit(EKeys::M)||Alt){if(State->Stage!=3)Save(TEXT("HSII_auto"));Panel=1;}
+  else if(Hit(EKeys::M)||Alt){if(State->Stage!=3&&!State->House)Save(TEXT("HSII_auto"));Panel=1;}
   else if(Back)Panel=0;
   return;}
  if(Panel==3){
@@ -719,27 +908,31 @@ void AShopPawn::Tick(float Dt){
  return;}
  if(Back){Panel=8;return;}
  if(Hit(EKeys::I)||Hit(EKeys::Gamepad_Special_Left)){Panel=7;return;}
- if(Hit(EKeys::F5)&&State->Stage!=3)Save(TEXT("HSII_manual"));
- if(Hit(EKeys::F9)){Load(TEXT("HSII_manual"));return;}
+ // Quick save and load belong to the prototype. In the house only candles save.
+ if(!State->House&&Hit(EKeys::F5)&&State->Stage!=3)Save(TEXT("HSII_manual"));
+ if(!State->House&&Hit(EKeys::F9)){Load(TEXT("HSII_manual"));return;}
  // Torch: tap to toggle (on release). Hold to overload it: a blinding burst, then the torch is dead for 8 s.
  TorchDead=FMath::Max(0.f,TorchDead-Dt);
- if(TorchBurst>0){TorchBurst-=Dt;Torch->SetIntensity(TorchBurst>0?9000.f:1100.f);if(TorchBurst<=0)Torch->SetVisibility(false);}
+ if(TorchBurst>0){TorchBurst-=Dt;Torch->SetIntensity(TorchBurst>0?30000.f:4500.f);if(TorchBurst<=0)Torch->SetVisibility(false);}
  if(TorchDead<=0&&!Torch->IsVisible()&&Overloaded){Overloaded=false;Torch->SetVisibility(true);}
  if(C->IsInputKeyDown(EKeys::F)||C->IsInputKeyDown(EKeys::Gamepad_FaceButton_Top)){
   TorchCharge+=Dt;
-  if(TorchCharge>=.8f&&!Overloaded&&TorchDead<=0&&Torch->IsVisible()){
+  if(TorchCharge>=.8f&&!Overloaded&&TorchDead<=0&&Torch->IsVisible()&&(!State->House||ShopRules::CanOverload(State->Battery))){
    Overloaded=true;TorchBurst=.15f;TorchDead=8.f;
+   if(State->House)State->Battery=ShopRules::Overload(State->Battery);
    Cue(TEXT("static_burst"),GetActorLocation(),1.6f);
-   if(Hunt&&Hunter){
-    const FVector To=Hunter->GetActorLocation()+FVector(0,0,150)-GetActorLocation();
+   AActor* Threat=Hunt?Hunter.Get():Haunting?Ghost.Get():nullptr;
+   if(Threat){
+    const FVector To=Threat->GetActorLocation()+FVector(0,0,150)-GetActorLocation();
     if(To.Size2D()<700&&FVector::DotProduct(C->GetControlRotation().Vector().GetSafeNormal2D(),To.GetSafeNormal2D())>.85f){
-     StunClock=0;Chasing=false;Cue(TEXT("stinger_slam"),Hunter->GetActorLocation()+FVector(0,0,150),.6f);
+     StunClock=0;Chasing=false;Cue(TEXT("stinger_slam"),Threat->GetActorLocation()+FVector(0,0,150),.6f);
      Message=TEXT("It reels back from the light.");Notice=2;
     }
    }
   }
  }else{
-  if(TorchCharge>0&&TorchCharge<.4f&&TorchDead<=0)Torch->ToggleVisibility();
+  if(TorchCharge>0&&TorchCharge<.4f&&State->House&&State->Battery<=0){Message=TEXT("The phone is dead. Find a battery pack.");Notice=2;}
+  else if(TorchCharge>0&&TorchCharge<.4f&&TorchDead<=0)Torch->ToggleVisibility();
   else if(TorchCharge>0&&TorchCharge<.4f){Message=TEXT("The torch is dead. Give it a moment.");Notice=1.5f;}
   TorchCharge=0;
  }
@@ -752,6 +945,7 @@ void AShopPawn::Tick(float Dt){
   AddMovementInput(GetActorForwardVector(),Move.Y);
   AddMovementInput(GetActorRightVector(),Move.X);
  }
+ if(State->House){TickHouse(Dt,C,Use);return;}
  auto Near=[this](double X,double Y){return FVector::Dist2D(GetActorLocation(),FVector(X,Y,0))<190;};
  CardTime-=Dt;
  const int32 Zone=AreaOf(GetActorLocation());
@@ -1046,9 +1240,10 @@ void AShopHUD::DrawHUD(){
   Label(TEXT("II"),274,-175,3.2f,Accent);
   DrawRect(Accent,W*.075f,H*.5f-72*S,64*S,3*S);
   Label(TEXT("NEW GAME"),0,-18,1.2f,Paper);Label(TEXT("ENTER   /   A"),242,-13,.75f,Accent);
+  Label(TEXT("PROTOTYPE ROUTE  (the corner shop)     P"),0,150,.7f,Paper);
   Label(TEXT("CONTINUE"),0,38,1.2f,Paper);Label(TEXT("C   /   X"),242,43,.75f,Accent);
   Label(TEXT("SETTINGS"),0,94,1.2f,Paper);Label(TEXT("S   /   Y"),242,99,.75f,Accent);
-  Label(TEXT("THE CORNER SHOP     /     NON-CANONICAL PROTOTYPE"),0,248,.68f,Paper);
+  Label(TEXT("THE HOUSE     /     NON-CANONICAL PROTOTYPE"),0,248,.68f,Paper);
   if(P->Notice>0)Label(P->Message,0,175,.85f,Accent);
   return;
  }
@@ -1073,6 +1268,45 @@ void AShopHUD::DrawHUD(){
   Backdrop(P->CardTex,FLinearColor(.8f,.8f,.85f,A));
   DrawRect(FLinearColor(0,0,0,.55f*A),0,H*.42f,W,72*S);
   DrawText(P->CardTitle,FLinearColor(.93f,.84f,.68f,A),W*.075f,H*.42f+16*S,GEngine->GetLargeFont(),1.6f*S);
+ }
+ // The house: almost no HUD. A short prompt, messages, captions, the phone battery while the torch is on.
+ if(P->State->House&&(P->Panel==0||P->Panel==2||P->Panel==6||P->Panel==7)){
+  UFont* Font=GEngine->GetMediumFont();
+  auto Center=[&](const FString& Text,float Y,float Size,FLinearColor Color){
+   TArray<FString> Lines;Text.ParseIntoArray(Lines,TEXT("\n"),false);
+   for(const FString& L:Lines){float TW=0,TH=0;GetTextSize(L,TW,TH,Font,Size*S);DrawText(L,Color,(W-TW)*.5f,Y,Font,Size*S);Y+=TH+4*S;}
+  };
+  if(P->Panel==2){
+   DrawRect(FLinearColor::Black,0,0,W,H);
+   Center(TEXT("4:06\n\nYou wake in the dark. Somewhere downstairs, the phone is ringing.\nNobody else lives here."),H*.36f,1.4f,Paper);
+   Center(TEXT("Stay in the light. Rest by candles. Hide when it comes.\n\nEnter / A   Begin"),H*.68f,1.f,FLinearColor(.6f,.58f,.52f));
+   return;
+  }
+  if(P->Panel==6){
+   DrawRect(FLinearColor::Black,0,0,W,H);
+   Center(TEXT("The drawer is shut. The phone rings four times, and stops.\n\nEND OF CHAPTER ONE"),H*.4f,1.4f,Paper);
+   Center(TEXT("NON-CANONICAL PROTOTYPE        Enter / A   Menu"),H*.7f,1.f,FLinearColor(.6f,.58f,.52f));
+   return;
+  }
+  if(P->Hidden){
+   // Inside the wardrobe: dark, with a crack of light between the doors.
+   DrawRect(FLinearColor(0,0,0,.93f),0,0,W*.47f,H);DrawRect(FLinearColor(0,0,0,.93f),W*.53f,0,W*.47f,H);
+   DrawRect(FLinearColor(0,0,0,.6f),W*.47f,0,W*.06f,H);
+   const float Left=ShopRules::BreathLeft(P->BreathHeld)/6.f;
+   if(P->BreathHeld>0)DrawRect(P->Gasping?Accent:FLinearColor(.6f,.7f,.8f,.5f),W*.5f-60*S,H*.9f,120*S*Left,3*S);
+  }
+  if(P->Panel==7){
+   DrawRect(FLinearColor(0,0,0,.82f),0,0,W,H);
+   DrawText(P->Journal()+TEXT("\n\nI / Enter   close"),Paper,W*.12f,H*.18f,Font,1.25f*S);
+   Flash();return;
+  }
+  if(P->CaptionTime>0&&P->Subtitles)Center(P->Caption,H*.12f,1.1f*P->CaptionScale,FLinearColor(.85f,.8f,.7f,.9f));
+  if(!P->HousePrompt.IsEmpty())Center(P->HousePrompt,H*.62f,1.f,FLinearColor(.85f,.8f,.7f,.75f));
+  if(P->Notice>0)Center(P->Message,H*.82f,1.15f,FLinearColor(.93f,.85f,.7f,FMath::Clamp(P->Notice,0.f,1.f)));
+  if(P->Torch&&P->Torch->IsVisible())DrawText(FString::Printf(TEXT("%d%%"),FMath::RoundToInt(P->State->Battery)),FLinearColor(.7f,.75f,.8f,.5f),W-70*S,H-34*S,GEngine->GetSmallFont(),1.f*S);
+  if(!P->Hidden)DrawRect(FLinearColor(.93f,.85f,.7f,.35f),W*.5f-1.5f*S,H*.5f-1.5f*S,3*S,3*S);
+  Flash();
+  return;
  }
  FString T=P->Prompt;
  switch(P->Panel){

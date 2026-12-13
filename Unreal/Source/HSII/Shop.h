@@ -22,6 +22,20 @@ public:
  UPROPERTY() bool Photo=false;
  // Story scenes seen ("seen:<scene>") and choices made ("<scene>:<option index>").
  UPROPERTY() TArray<FString> Story;
+ // THE HOUSE (Visage-style mode). Saved only at candles.
+ UPROPERTY() bool House=false;
+ UPROPERTY() float Sanity=100.f;
+ UPROPERTY() float Battery=100.f;
+ UPROPERTY() int32 Pills=0;
+ UPROPERTY() bool Power=true;
+ UPROPERTY() bool Answered=false;
+ UPROPERTY() bool FuseReset=false;
+ UPROPERTY() bool Ended=false;
+ // Ids of items picked up: pills_n, battery_n, photo, card, key. Lights switched on and bulbs blown, by room index.
+ UPROPERTY() TArray<FString> Taken;
+ UPROPERTY() int32 LightsOn=0;
+ UPROPERTY() int32 DeadBulbs=0;
+ UPROPERTY() float Yaw=0.f;
 };
 // Player options persist separately from story checkpoints.
 UCLASS()
@@ -35,6 +49,11 @@ public:
  UPROPERTY() bool InvertY=false;
  UPROPERTY() float CaptionScale=1.f;
 };
+// THE HOUSE: plain data for rooms, doors, items and hiding places (owned by AShopPawn).
+struct FHouseRoom { FString Name; FBox Box, Box2=FBox(ForceInit); class UPointLightComponent* Lamp=nullptr; FVector Switch; float Flicker=0; };
+struct FHouseDoor { AActor* Leaf=nullptr; FVector Hinge; float Closed=0, Swing=90, Open=0, Target=0, Speed=4; };
+struct FHouseItem { FString Id, Name; FVector Pos; AActor* Actor=nullptr; int32 Kind=0; }; // 0 pills, 1 battery, 2 key item
+struct FHideSpot { FVector Enter, Inside; float Yaw=0; };
 UCLASS()
 class AShopPawn : public ACharacter {
  GENERATED_BODY()
@@ -101,8 +120,8 @@ public:
  bool Seen(const FString& Scene) const;
  bool PlayScene(const FString& Scene);
  void PumpStoryAudio();
- // 0 home, 1 street, 2 school library, 3 corner shop. Derived from position so saves and warps stay consistent.
- static int32 AreaOf(const FVector& P){return P.Y>10000.?2:P.Y>4000.?0:P.Y<-4000.?1:3;}
+ // 0 home, 1 street, 2 school library, 3 corner shop, 4 the house. Derived from position so saves and warps stay consistent.
+ static int32 AreaOf(const FVector& P){return P.Y>18000.?4:P.Y>10000.?2:P.Y>4000.?0:P.Y<-4000.?1:3;}
  FString Prompt,Message,Typed,SlotPrefix,DeathReason;
  // 0 play, 1 menu, 2 opening, 3 settings, 4 keeper, 5 death, 6 ending, 7 evidence, 8 pause, 9 inspect, 10 dying (scare before the death screen), 11 story scene
  int32 Panel=1, Dial=0, Row=0, Choice=0, SettingsReturn=1;
@@ -124,6 +143,38 @@ public:
  void SaveSettings();
  void LoadSettings();
  void Die(const FString& Reason);
+
+ // THE HOUSE: one house on three floors (y about 20000). Sanity, light as a resource, a scare director
+ // that reads the player, hunts at low sanity, hiding, and saving only at candles. Built in BeginPlay,
+ // run by TickHouse (House.cpp).
+ TArray<FHouseRoom> Rooms;
+ TArray<FHouseDoor> HDoors;
+ TArray<FHouseItem> Items;
+ TArray<FHideSpot> HideSpots;
+ TArray<FVector> Candles;
+ UPROPERTY() TArray<TObjectPtr<AActor>> HouseActors;
+ UPROPERTY() TObjectPtr<AActor> Ghost;
+ UPROPERTY() TObjectPtr<AActor> Peeker;
+ FVector PhoneAt, FuseAt, DrawerAt;
+ bool Haunting=false, DirectorOn=true;
+ float DirectorClock=25.f, SinceHunt=999.f, HauntClock=0.f, PeekClock=0.f, HeartClock=0.f, LungeCooldown=0.f, RingClock=0.f;
+ int32 HideIndex=-1, LastEvent=-1, Events=0;
+ FRandomStream Dice;
+ static constexpr double HouseY=20000.;
+ int32 RoomAt(const FVector& P) const;
+ bool Lit(const FVector& P) const;
+ bool RoomLit(int32 Index) const;
+ float FuseClock=0.f, EndClock=0.f;
+ void StartHouse();
+ void ApplyHouse();
+ void TickHouse(float Dt,class APlayerController* C,bool Use);
+ // Director events: 0 knock, 1 footsteps, 2 slam, 3 flicker, 4 whisper, 5 bulb, 6 fuse, 7 peek, 8 lunge.
+ void DirectorEvent(int32 Kind);
+ void StartHaunt();
+ void EndHaunt(bool Survived);
+ void Hide(int32 Index);
+ FString Journal() const;
+ FString HousePrompt;
 };
 UCLASS()
 class AShopHUD : public AHUD {

@@ -176,6 +176,45 @@ Reviewed packaged screenshots:
 - The hallway with the pendant and the front door (329).
 - The kitchen chair scare with the modelled chair (333).
 - The street of houses with lit windows and lamp posts (337).
+## The House: Visage-style mode, on 2026-12-13 (Claude Code)
+
+New game now starts "The House", a three-floor house at y≈20000. The old route is under P on the menu.
+
+Systems:
+- Sanity drains in the dark, light holds it, and pills restore it. Low sanity adds vignette, grain, fringe and desaturation, and brings in a heartbeat.
+- The phone torch runs on a battery and can be overloaded.
+- 14 rooms with switchable bulbs that can blow, and a fuse that can trip.
+- 10 hinged doors.
+- A scare director with 9 event types, weighted by sanity tier.
+- Hunts start below 20 sanity. You hide in one of 3 wardrobes and hold your breath. A torch overload stuns the hunter.
+- Saving happens only at the 3 candles.
+
+Chapter one runs: answer the phone, the fuse trips, reset it in the basement, then put the photograph, the card and the key in the drawer.
+
+Graphics:
+- Textures are baked in Blender and applied with the world-aligned M_Surface material, across all areas.
+- Lamps and the torch cast shadows. The player's hidden body no longer shadows the torch.
+- Volumetric fog and a film look.
+- Torch intensity raised from 1100 to 4500.
+
+| Check | Result |
+|---|---|
+| Rules.bat | PASS (checks 20-28 added) |
+| Run_Tests.bat | Exit 0. House.Route 38.8 s, Shop.Route 131.3 s. Evidence/RunTests18.txt and Automation8.json |
+| Packaged, full cook | Package25 and RenderedV11: all routes succeeded, with no material-usage fallback. Package26 (torch) and RenderedV12: House.Route succeeded in 38.0 s. |
+
+Reviewed packaged screenshots:
+- The lit bedroom with wallpaper, carpet, shadows and window (V11 371).
+- The torch on the bedroom wall (V12 434).
+- The peeking figure's eyes in the dark (V11 387).
+- The death scare (V12 442).
+
+Not verified:
+- Audio.
+- Real play-feel and difficulty balance.
+- The hunter routing around walls (it drifts through them).
+
+Realism is still limited by the procedural assets. Scanned Fab or Megascans assets need to be added from the user's account.
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.

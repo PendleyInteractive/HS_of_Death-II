@@ -55,7 +55,7 @@ public:
    if(!Ok)Test->AddError(FString::Printf(TEXT("Branch %d step %d: %s"),Route,Step,Label));
   };
   switch(Step){
-   case 0: Check(P->Panel==1,TEXT("Main menu")); Tap(EKeys::Enter);break;
+   case 0: Check(P->Panel==1,TEXT("Main menu")); Tap(EKeys::P);break; // P: the prototype route
    case 1: Check(P->Panel==2,TEXT("Opening")); Tap(EKeys::Gamepad_FaceButton_Bottom);break;
    case 2: Check(P->Panel==0,TEXT("Exploration"));StartX=P->GetActorLocation().X;Tap(EKeys::W);Next+=0.5f;break;
    case 3: if(Capture)PC->ConsoleCommand(TEXT("Shot"));Check(P->GetActorLocation().X>StartX+20,TEXT("Forward movement"));Tap(EKeys::F);break;
