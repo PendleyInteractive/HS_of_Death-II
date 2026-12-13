@@ -30,6 +30,10 @@ public:
  int32 Panel=1, Dial=0;
  float Timer=0,Notice=0;
  bool Steady=false;
+ float Volume=0.75f, NextNoise=12.f;
+ UPROPERTY() TObjectPtr<class USoundAttenuation> Spatial;
+ UPROPERTY() TMap<FName,TObjectPtr<class USoundBase>> Sounds;
+ void Cue(FName Name, FVector Where, float Pitch=1.f);
  void Save(const FString& Slot);
  void Load(const FString& Slot);
 };

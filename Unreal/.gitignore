@@ -6,3 +6,4 @@
 /.vs/
 *.sln*
 /Builds/
+/.vsconfig

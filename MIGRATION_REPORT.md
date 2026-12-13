@@ -12,3 +12,6 @@ Enter starts. Walk left to the counter, inspect the card with E, then speak to t
 
 ## Tools
 UE 5.9.0 CL 61469031 at D:/UE_5.9. Launcher under C:/Program Files/Epic Games/Launcher/Portal/Binaries/Win64. Visual Studio Community 18, MSVC 14.52.37025, Windows SDK headers 26100 and 28000. Git 2.56.0 and Git LFS 3.8.1. VRoid Studio 2.16.0 under the user LocalAppData Programs folder. No HSII-UE5.zip found in the checked Downloads folder.
+
+## 2026-12-13 resume
+UE 5.9 project generation and editor compilation passed. Runtime now looks up six sound waves, spatializes chimes, door, dial and heartbeat, and varies the interval between knocks and whispers. V or gamepad Y adjusts volume in settings. Playback is unverified. RESUME_PROMPT.md contains the next-agent instructions.

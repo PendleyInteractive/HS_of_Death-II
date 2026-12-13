@@ -5,3 +5,6 @@
 4. The shop is an uncompiled greybox. Engine Entry, camera collision, procedural actors, light exposure, controller polling, text focus and packaging need live testing. NPC text is keyword-based. Save slots store progression and position only. Manual save is disabled in the timed sequence.
 5. No verified audio import, spatial mix, voices, retargeting, character animation, VRM conversion, final materials, UMG screens, Enhanced Input mapping assets, Niagara effects, MetaSounds, accessibility suite, adaptive pacing, full narrative or shipping build. Rendering options are configuration only.
 6. Do not launch simultaneous projects sharing Unreal/Content. The Archive descriptor is for the one-off content import probe only. Check its log before retrying imports. A successful asset load is insufficient to verify a character.
+
+## 2026-12-13 resume
+Items 1 and 4 above are superseded for compilation. UE headers restored. Editor target compiles. Set UBA_ROOT to the absolute Unreal/Saved/UBA directory in the process before running UBT or UAT. Root build scripts now do this. The installed compiler version warning did not prevent the editor build. Spatial sound hooks require imported sound waves and playback verification.

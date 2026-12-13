@@ -1,5 +1,8 @@
 #include "Shop.h"
 #include "ShopRules.h"
+#include "Sound/SoundAttenuation.h"
+#include "Sound/SoundBase.h"
+#include "Misc/PackageName.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -27,8 +30,23 @@ AShopPawn::AShopPawn(){
  Torch->SetOuterConeAngle(26);
  GetCharacterMovement()->MaxWalkSpeed=250;
 }
+void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
+ if(auto Sound=Sounds.Find(Name); Sound && Volume>0)
+  UGameplayStatics::PlaySoundAtLocation(this,Sound->Get(),Where,Volume,Pitch,0.f,Spatial);
+}
 void AShopPawn::BeginPlay(){
  Super::BeginPlay();
+ Spatial=NewObject<USoundAttenuation>(this);
+ Spatial->Attenuation.bSpatialize=true;
+ Spatial->Attenuation.bAttenuate=true;
+ Spatial->Attenuation.AttenuationShapeExtents=FVector(200,0,0);
+ Spatial->Attenuation.FalloffDistance=1500;
+ for(const TCHAR* Key:{TEXT("clock_chime"),TEXT("knock_three"),TEXT("door_open_creaky"),TEXT("heartbeat_fast"),TEXT("whisper_behind"),TEXT("clock_tick_tock_01")}){
+  const FString Path=FString(TEXT("/Game/Archive/game/audio/sfx/"))+Key;
+  if(FPackageName::DoesPackageExist(Path)){
+   if(auto Sound=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Key))) Sounds.Add(FName(Key),Sound);
+  }
+ }
  State=NewObject<UShopSave>(this);
  SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
  auto Cube=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
@@ -92,6 +110,7 @@ void AShopPawn::Tick(float Dt){
  auto G=UGameUserSettings::GetGameUserSettings();
  if(Use){G->SetOverallScalabilityLevel((G->GetOverallScalabilityLevel()+1)%4);G->ApplySettings(false);}
  if(Alt||Hit(EKeys::F))Steady=!Steady;
+ if(Hit(EKeys::V)||Hit(EKeys::Gamepad_FaceButton_Top))Volume=Volume>=1.f?0.f:Volume+0.25f;
  if(Back){Panel=1;}
  return;}
  if(Panel==2||Panel==6){if(Use){Panel=Panel==2?0:1;if(!Panel)Save(TEXT("HSII_auto"));}return;}
@@ -106,6 +125,12 @@ void AShopPawn::Tick(float Dt){
  Message=State->Trust>0?TEXT("Keeper: I can hold it back for longer."):TEXT("Keeper: Then you go alone.");Notice=4;}
  return;}
  if(Back){Panel=1;return;}
+ NextNoise-=Dt;
+ if(NextNoise<=0){
+  const bool Close=State->Stage==3||FMath::RandBool();
+  Cue(Close?TEXT("whisper_behind"):TEXT("knock_three"),Close?GetActorLocation()-GetActorForwardVector()*230:FVector(400,0,140));
+  NextNoise=FMath::FRandRange(16.f,34.f);
+ }
  if(Hit(EKeys::F5)&&State->Stage!=3)Save(TEXT("HSII_manual"));
  if(Hit(EKeys::F9)){Load(TEXT("HSII_manual"));return;}
  if(Hit(EKeys::F)||Hit(EKeys::Gamepad_FaceButton_Top))Torch->ToggleVisibility();
@@ -127,8 +152,9 @@ void AShopPawn::Tick(float Dt){
  int Bell=i<0?0:i==0?6:4;
  Prompt=FString::Printf(TEXT("E / A   Ring chime %d     %d / 3"),Bell,State->Chimes);
  if(Use){
+ Cue(TEXT("clock_chime"),FVector(-520,i*360.,145),0.8f+Bell*0.06f);
  State->Chimes=ShopRules::Chime(State->Chimes,Bell);
- if(State->Chimes==3){Step=2;Save(TEXT("HSII_auto"));}
+ if(State->Chimes==3){Cue(TEXT("door_open_creaky"),FVector(400,0,120));Step=2;Save(TEXT("HSII_auto"));}
  else {Notice=2;Message=State->Chimes?TEXT("A second tone answers."):TEXT("Silence. Start again.");}
  break;
  }
@@ -138,8 +164,8 @@ void AShopPawn::Tick(float Dt){
  Prompt=TEXT("Past the door, tune the echo dial to the card's last digit");
  if(Near(820,0)){
  Prompt=FString::Printf(TEXT("Dial %d    Q / X rotate    E / A confirm"),Dial);
- if(Hit(EKeys::Q)||Alt)Dial=ShopRules::Rotate(Dial);
- if(Use){if(ShopRules::Unlock(Step,Dial)){Step=3;Timer=ShopRules::Seconds(State->Trust);}
+ if(Hit(EKeys::Q)||Alt){Dial=ShopRules::Rotate(Dial);Cue(TEXT("clock_tick_tock_01"),FVector(820,0,120));}
+ if(Use){if(ShopRules::Unlock(Step,Dial)){Step=3;Cue(TEXT("heartbeat_fast"),GetActorLocation());Timer=ShopRules::Seconds(State->Trust);}
  else {Message=TEXT("The room echoes the wrong number.");Notice=2;}}}}
  else if(Step==3){
  Timer-=Dt;Prompt=FString::Printf(TEXT("Reach the far exit!  %.1f"),Timer);
@@ -154,7 +180,7 @@ void AShopHUD::DrawHUD(){
  switch(P->Panel){
  case 1:T=TEXT("HS OF DEATH II    /    NON-CANON TEST\n\nEnter / A   New game     C / X   Continue     S / Y   Settings");break;
  case 2:T=TEXT("4:06     /     The corner shop\nThere is a corner shop forty-one doors from my flat.\n\nEnter / A   Enter shop");break;
- case 3:T=FString::Printf(TEXT("Enter / A   Quality %d     F / X   Steady lights %s     Esc / B   Back"),UGameUserSettings::GetGameUserSettings()->GetOverallScalabilityLevel(),P->Steady?TEXT("ON"):TEXT("OFF"));break;
+ case 3:T=FString::Printf(TEXT("Enter / A   Quality %d     F / X   Steady lights %s     Esc / B   Back\nV / Y   Sound %d%%"),UGameUserSettings::GetGameUserSettings()->GetOverallScalabilityLevel(),P->Steady?TEXT("ON"):TEXT("OFF"),FMath::RoundToInt(P->Volume*100));break;
  case 4:T=TEXT("Keeper: What did you find?\nType HIDE to conceal the card or describe it to share.\nEnter / A   Submit     X   Hide\n> ")+P->Typed;break;
  case 5:T=TEXT("The room closes.    Enter / A   Retry     Esc / B   Menu");break;
  case 6:T=ShopRules::Outcome(P->Timer,true,P->State->Trust)==2?TEXT("Two sets of footsteps outside.    Enter / A   Menu"):TEXT("Only your footsteps.    Enter / A   Menu");break;

@@ -10,3 +10,8 @@
 - [ ] Replace test geometry with reviewed environments. Port approved scenes from LocalSources/game and reconcile the two design drafts. Implement audio, UMG, accessibility and remaining gameplay systems.
 - [ ] Run Run_Tests.bat and inspect reports. Validate maps, test PIE and standalone through both outcomes, retry, reload, transitions, controls and settings. Capture rendered evidence.
 - [ ] Run Build_Game.bat, test Play_Game.bat and profile at each requested resolution. Gate Shipping on passing validation. Review branch before push. Never merge automatically.
+
+## 2026-12-13 resume 08:07 local
+- [x] Confirm restored UE headers, generate Visual Studio solutions, build HSIIEditor and repeat native rules.
+- [x] Implement spatial sound cue hooks, randomized cues, volume control and checkpoint automation.
+- [ ] Verify asset imports and listen to effects. Check the automation report and game build before packaging.
