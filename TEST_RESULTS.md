@@ -80,6 +80,29 @@ A capture showed the library card persisting into the shop. That was fixed, and 
 
 Not verified: the street and library 3D geometry is hidden behind the arrival cards in every capture. Profiling has not been repeated since these areas were added.
 
+## House scares, window, library shelves and geometry captures on 2026-12-13 (Claude Code)
+
+| Check | Result and evidence |
+|---|---|
+| Run_Tests.bat | Exit 0. Checkpoint, Progression and Route succeed. Route takes 70.5 s in PIE. Evidence/RunTests9.txt and Evidence/Automation4.json |
+| Packaged CornerShopV2 | C++-only restages (Package14 to 17). The route succeeded in RenderedV4, V4c and V4d. |
+| Failure found and fixed | RenderedV4b failed at "Chair still while watched". The chair trigger radius reached into the hallway. The trigger is now bounded to the kitchen room. |
+
+New route checks:
+- With the TV on, a figure stands in the living-room corner. It is gone when looked at directly.
+- The kitchen chair stays put while watched and is pulled out once the player turns away.
+- Breathing plays in the bedroom after the apparition.
+- The street and library arrival cards fade (CardTime reaches 0).
+
+Reviewed packaged screenshots:
+- Corner figure in the doorway beside the TV (V4c/ScreenShot00137).
+- Bedroom window framing the street art, with the breathing caption (V4c/ScreenShot00139).
+- Street geometry after the card fades: houses, red doors, streetlamps and road markings (V4/ScreenShot00088).
+- Library with shelves and books in navy, rust and ivory (V4d/ScreenShot00169).
+- Kitchen with the chair-scrape caption (V4/ScreenShot00086). The moved chair is hidden behind the table in this capture.
+
+Limits: synthetic input. The kitchen chair's new position was checked by coordinates, not seen in a capture. No profiling since these changes.
+
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.

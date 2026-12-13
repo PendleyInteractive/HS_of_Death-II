@@ -60,6 +60,10 @@ public:
  float CardTime=0, PhoneRing=0, HallFlicker=0, TvTime=0;
  int32 Inspecting=0; // 0 receipt, 1 photograph
  bool ApparitionDone=false, TvDone=false;
+ // Scares in the flat after the call. Not saved: a reload replays them.
+ UPROPERTY() TObjectPtr<AActor> KitchenChair;
+ UPROPERTY() TObjectPtr<AActor> Glimpse;
+ bool ChairDone=false, BreathDone=false, GlimpseDone=false;
  // 0 home, 1 street, 2 school library, 3 corner shop. Derived from position so saves and warps stay consistent.
  static int32 AreaOf(const FVector& P){return P.Y>10000.?2:P.Y>4000.?0:P.Y<-4000.?1:3;}
  FString Prompt,Message,Typed,SlotPrefix,DeathReason;

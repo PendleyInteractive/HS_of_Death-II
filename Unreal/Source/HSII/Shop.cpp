@@ -261,7 +261,7 @@ void AShopPawn::BeginPlay(){
  };
  auto Plaster=Paint({.42,.4,.36}),Carpet=Paint({.1,.12,.16},.9f),Tile=Paint({.36,.37,.36},.3f);
  auto Sheet=Paint({.12,.3,.18}),Purple=Paint({.16,.07,.12}),Screen=Paint({.05,.1,.16},.2f,.8f);
- auto Moon=Paint({.02,.05,.12},.3f,.35f),Asphalt=Paint({.05,.05,.055},.8f),Brick=Paint({.2,.09,.06});
+ auto Navy=Paint({.03,.07,.2},.55f),Asphalt=Paint({.05,.05,.055},.8f),Brick=Paint({.2,.09,.06});
 
  // HOME: bedroom, hallway, kitchen and living room around y=6000. Front door at the east end of the hall.
  Box({500,6000,-10},{20,14,.2},Carpet);
@@ -282,7 +282,11 @@ void AShopPawn::BeginPlay(){
  Detail({60,5790,77},{.08,.16,.02},Ice);
  Box({-375,5830,100},{.4,1.2,2},Wood);
  for(int k=0;k<4;++k)for(int b=0;b<6;++b)Detail({-350,5780.+b*20,30.+k*45},{.25,.12,.3},b%2?Rust:Ivory);
- Detail({-100,6288,170},{1.6,.04,1.1},Moon);
+ // The window: the street below at night (the morning street art, almost blacked out), inside a frame.
+ Detail({-100,6290,170},{1.6,.02,1.1},Picture(StreetArt,.06f));
+ Detail({-100,6284,170},{1.66,.02,.04},Ink);Detail({-100,6284,170},{.04,.02,1.12},Ink);
+ Detail({-100,6284,226},{1.7,.03,.06},Ink);Detail({-100,6284,114},{1.7,.03,.06},Ink);
+ Lamp({-100,6200,200},FLinearColor(.45,.55,.9),120,260);
  Detail({-160,5712,170},{1.1,.02,.62},Picture(HomeArt,.25f));
  // Hallway print of the street, and a coat rack by the door
  Detail({700,5912,170},{1.2,.02,.68},Picture(StreetArt,.3f));
@@ -291,7 +295,7 @@ void AShopPawn::BeginPlay(){
  Box({950,5440,45},{4.6,.45,.9},Steel);
  Box({1150,5460,95},{.7,.7,1.9},Ivory);
  Box({920,5650,38},{1.2,.8,.76},Wood);
- Box({1030,5720,25},{.45,.45,.5},Wood);
+ KitchenChair=Box({1030,5720,25},{.45,.45,.5},Wood);
  // Living room
  Box({900,6510,35},{2.2,.8,.7},Purple);
  Box({640,6350,40},{.4,1.6,.8},Wood);
@@ -303,6 +307,9 @@ void AShopPawn::BeginPlay(){
  TvLight=Lamp({700,6350,110},FLinearColor(.4,.6,1),0,500);
  Apparition=Figure({1300,6055,0});
  Apparition->SetActorRotation(FRotator(0,180,0)); // faces back down the hall, toward the bedroom
+ // Something standing in the far corner of the living room, facing the wall.
+ Glimpse=Figure({680,6520,0});
+ Glimpse->SetActorRotation(FRotator(0,110,0));
 
  // STREET: forty-one doors between the flat and the corner shop, around y=-6000.
  Box({1750,-6000,-10},{50,9,.2},Asphalt);
@@ -339,15 +346,19 @@ void AShopPawn::BeginPlay(){
  Box({-712,12000,135},{.2,3,2.7},Wood);
  for(int r=0;r<3;++r){
   const double X=-150.+r*280;
-  Box({X,12200,110},{.4,3,2.2},Wood);
-  for(int k=0;k<5;++k)for(int b=0;b<14;++b){
-   if((r*5+k*3+b)%7==0)continue;
-   Detail({X,12060.+b*20,22.+k*44},{.3,.13,.32},b%3==0?Blue:b%3==1?Rust:Ivory);
+  // A thin back panel with shelves and books on both faces.
+  Box({X,12200,110},{.12,3,2.2},Wood);
+  for(int k=0;k<5;++k){
+   Detail({X,12200,6.+k*44},{.44,3,.04},Wood);
+   for(int f:{-1,1})for(int b=0;b<14;++b){
+    if((r*5+k*3+b+f)%7==0)continue;
+    Detail({X+f*14.,12070.+b*20,26.+k*44},{.16,.13,.3+((b+k)%3)*.03},b%3==0?Navy:b%3==1?Rust:Ivory);
+   }
   }
  }
  for(int t=0;t<2;++t){
   Box({-250.+t*500,11750,38},{1.6,.9,.76},Wood);
-  for(int c:{-1,1})Box({-250.+t*500+c*45,11680,25},{.45,.45,.5},Blue);
+  for(int c:{-1,1})Box({-250.+t*500+c*45,11680,25},{.45,.45,.5},Navy);
  }
  // The folding chair by the door, with a photograph on the seat.
  Box({-560,12260,25},{.45,.45,.06},Steel);
@@ -442,7 +453,8 @@ void AShopPawn::Tick(float Dt){
  if(Use){
   State=NewObject<UShopSave>(this);SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
   Panel=2;Dial=0;Timer=0;DeathReason.Empty();C->SetControlRotation(FRotator::ZeroRotator);
-  ApparitionDone=TvDone=false;HallFlicker=TvTime=CardTime=0;PhoneRing=1.5f;
+  ApparitionDone=TvDone=ChairDone=BreathDone=GlimpseDone=false;HallFlicker=TvTime=CardTime=0;PhoneRing=1.5f;
+  if(KitchenChair)KitchenChair->SetActorLocationAndRotation({1030,5720,25},FRotator::ZeroRotator);
  }
  else if(Hit(EKeys::C)||Alt)Load(TEXT("HSII_auto"));
  else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top)){Panel=3;Row=0;SettingsReturn=1;}
@@ -560,6 +572,28 @@ void AShopPawn::Tick(float Dt){
    // The television switches itself on the first time you pass the living room after the call.
    if(State->Phone&&!TvDone&&Near(800,6050)){TvDone=true;TvTime=4.f;Cue(TEXT("static_burst"),FVector(660,6350,110));}
    if(TvLight){TvTime-=Dt;TvLight->SetIntensity(TvTime>0?(Steady?500.f:250.f+FMath::FRand()*700.f):0.f);}
+   const FVector View=C->GetControlRotation().Vector();
+   auto Facing=[&](FVector At){return FVector::DotProduct(View.GetSafeNormal2D(),(At-Me).GetSafeNormal2D());};
+   // The kitchen chair is pulled out from the table the moment you turn your back on it.
+   if(State->Phone&&!ChairDone&&KitchenChair&&Me.X>700&&Me.X<1200&&Me.Y>5400&&Me.Y<5890&&Facing(KitchenChair->GetActorLocation())<0.f){
+    ChairDone=true;
+    KitchenChair->SetActorLocationAndRotation({1075,5800,25},FRotator(0,35,0));
+    Cue(TEXT("chair_squeaky"),KitchenChair->GetActorLocation());
+   }
+   // While the television is on, something stands in the corner. It is gone when you look straight at it.
+   if(Glimpse){
+    const bool Show=TvDone&&!GlimpseDone;
+    if(Glimpse->IsHidden()==Show)Glimpse->SetActorHiddenInGame(!Show);
+    if(Show&&FVector::Dist2D(Me,Glimpse->GetActorLocation())<1600&&Facing(Glimpse->GetActorLocation())>.94f){
+     GlimpseDone=true;Glimpse->SetActorHiddenInGame(true);
+     Cue(TEXT("whisper_found"),Glimpse->GetActorLocation()+FVector(0,0,150));
+    }
+   }
+   // Back in the bedroom after the call: breathing that is not yours, from just behind you.
+   if(State->Phone&&ApparitionDone&&!BreathDone&&FVector::Dist2D(Me,FVector(-150,6000,0))<230){
+    BreathDone=true;
+    Cue(TEXT("breathing"),Me-View.GetSafeNormal2D()*120+FVector(0,0,60));
+   }
    if(Near(1340,6000)){
     if(State->Phone){Prompt=TEXT("E / A   Go out");if(Use){Go({-330,-6000,100},0,StreetArt,TEXT("THE STREET  /  forty-one doors"));return;}}
     else Prompt=TEXT("Not yet. The phone is still ringing.");

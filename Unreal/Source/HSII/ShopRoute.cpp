@@ -14,7 +14,7 @@
 // Dispatch real controller events on separate ticks. Warp only between stations.
 class FShopRoute final : public IAutomationLatentCommand {
  FAutomationTestBase* Test;
- double Deadline=FPlatformTime::Seconds()+90;
+ double Deadline=FPlatformTime::Seconds()+160;
  float Next=0;
  int32 Step=0, Route=0;
  double StartX=0;
@@ -57,11 +57,25 @@ public:
    case 51: Check(P->State->Phone,TEXT("Phone answered"));At(400,6000);PC->SetControlRotation(FRotator::ZeroRotator);Tap(EKeys::F);Next+=2.8f;break;
    case 52: Check(!P->Apparition->IsHidden(),TEXT("Apparition at the door"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=53;return false;
    case 53: Tap(EKeys::F);break;
-   case 54: Check(P->ApparitionDone&&P->Apparition->IsHidden(),TEXT("Apparition gone when lit"));At(1250,6000);Tap(EKeys::E);break;
-   case 55: Check(AShopPawn::AreaOf(P->GetActorLocation())==1&&P->CardTime>0,TEXT("Street with card"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=56;return false;
-   case 56: At(3950,-6000);Tap(EKeys::E);break;
+   case 54: Check(P->ApparitionDone&&P->Apparition->IsHidden(),TEXT("Apparition gone when lit"));Step=70;return false;
+   // House scares: the corner figure while the television is on, the kitchen chair, the breathing.
+   case 70: At(800,5980);PC->SetControlRotation(FRotator(-5,80,0));Next+=0.3f;Step=71;return false;
+   case 71: Check(P->TvDone&&!P->Glimpse->IsHidden(),TEXT("Figure in the corner"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=72;return false;
+   case 72: PC->SetControlRotation(FRotator(-5,102,0));Next+=0.2f;Step=73;return false;
+   case 73: Check(P->GlimpseDone&&P->Glimpse->IsHidden(),TEXT("Corner figure gone when looked at"));At(950,5550);PC->SetControlRotation(FRotator::ZeroRotator);Next+=0.2f;Step=74;return false;
+   case 74: Check(!P->ChairDone,TEXT("Chair still while watched"));PC->SetControlRotation(FRotator(0,180,0));Next+=0.2f;Step=75;return false;
+   case 75: Check(P->ChairDone&&P->KitchenChair->GetActorLocation().Y>5780,TEXT("Chair moved behind your back"));PC->SetControlRotation(FRotator(-12,63,0));Next+=0.3f;Step=76;return false;
+   case 76: if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=77;return false;
+   case 77: At(-150,6000);PC->SetControlRotation(FRotator(-5,85,0));Next+=0.3f;Step=82;return false;
+   case 82: Check(P->BreathDone,TEXT("Breathing in the bedroom"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=78;return false;
+   case 78: At(1250,6000);Tap(EKeys::E);Step=55;return false;
+   case 55: Check(AShopPawn::AreaOf(P->GetActorLocation())==1&&P->CardTime>0,TEXT("Street with card"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=3.8f;Step=56;return false;
+   case 56: Check(P->CardTime<=0,TEXT("Street card faded"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=79;return false;
+   case 79: At(3950,-6000);Tap(EKeys::E);Step=57;return false;
    case 57: Check(AShopPawn::AreaOf(P->GetActorLocation())==1,TEXT("Shop locked before photograph"));At(1390,-5760);Tap(EKeys::E);break;
-   case 58: Check(AShopPawn::AreaOf(P->GetActorLocation())==2,TEXT("School library"));At(-560,12200);Tap(EKeys::E);break;
+   case 58: Check(AShopPawn::AreaOf(P->GetActorLocation())==2,TEXT("School library"));Next+=3.8f;Step=80;return false;
+   case 80: if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=81;return false;
+   case 81: At(-560,12200);Tap(EKeys::E);Step=59;return false;
    case 59: Check(P->State->Photo&&P->Panel==9&&P->Inspecting==1,TEXT("Photograph inspected"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=60;return false;
    case 60: Tap(EKeys::E);break;
    case 61: Check(P->Panel==0,TEXT("Photograph put away"));At(-600,12000);Tap(EKeys::E);break;
