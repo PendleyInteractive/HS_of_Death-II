@@ -64,6 +64,13 @@ public:
  UPROPERTY() TObjectPtr<AActor> KitchenChair;
  UPROPERTY() TObjectPtr<AActor> Glimpse;
  bool ChairDone=false, BreathDone=false, GlimpseDone=false;
+ // Enhanced Input: movement and look actions with keyboard, mouse and gamepad mappings, built at startup.
+ UPROPERTY() TObjectPtr<class UInputAction> MoveAction;
+ UPROPERTY() TObjectPtr<class UInputAction> LookAction;
+ UPROPERTY() TObjectPtr<class UInputAction> StickLookAction;
+ UPROPERTY() TObjectPtr<class UInputMappingContext> Controls;
+ bool ControlsAdded=false;
+ void BuildControls();
  // 0 home, 1 street, 2 school library, 3 corner shop. Derived from position so saves and warps stay consistent.
  static int32 AreaOf(const FVector& P){return P.Y>10000.?2:P.Y>4000.?0:P.Y<-4000.?1:3;}
  FString Prompt,Message,Typed,SlotPrefix,DeathReason;

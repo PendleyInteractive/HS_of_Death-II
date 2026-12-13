@@ -21,6 +21,12 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "InputCoreTypes.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "InputModifiers.h"
+#include "EnhancedInputSubsystems.h"
+#include "EnhancedPlayerInput.h"
+#include "Engine/LocalPlayer.h"
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl,HSII,"HSII");
 AShopMode::AShopMode(){ DefaultPawnClass=AShopPawn::StaticClass(); HUDClass=AShopHUD::StaticClass(); }
 AShopPawn::AShopPawn(){
@@ -55,8 +61,27 @@ void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
  if(auto Sound=Sounds.Find(Name); Sound && Volume>0)
   UGameplayStatics::PlaySoundAtLocation(this,Sound->Get(),Where,Volume,Pitch,0.f,Spatial);
 }
+void AShopPawn::BuildControls(){
+ Controls=NewObject<UInputMappingContext>(this,TEXT("IMC_Shop"));
+ auto Make=[&](const TCHAR* Name){
+  auto A=NewObject<UInputAction>(this,Name);A->ValueType=EInputActionValueType::Axis2D;return A;
+ };
+ MoveAction=Make(TEXT("IA_Move"));LookAction=Make(TEXT("IA_Look"));StickLookAction=Make(TEXT("IA_StickLook"));
+ // Move: X is strafe (right positive), Y is forward.
+ auto Map=[&](UInputAction* A,FKey K,bool Swizzle,bool Negate){
+  auto& M=Controls->MapKey(A,K);
+  if(Swizzle)M.Modifiers.Add(NewObject<UInputModifierSwizzleAxis>(Controls));
+  if(Negate)M.Modifiers.Add(NewObject<UInputModifierNegate>(Controls));
+ };
+ Map(MoveAction,EKeys::W,true,false);Map(MoveAction,EKeys::S,true,true);
+ Map(MoveAction,EKeys::D,false,false);Map(MoveAction,EKeys::A,false,true);
+ Controls->MapKey(MoveAction,EKeys::Gamepad_Left2D).Modifiers.Add(NewObject<UInputModifierDeadZone>(Controls));
+ Controls->MapKey(LookAction,EKeys::Mouse2D);
+ Controls->MapKey(StickLookAction,EKeys::Gamepad_Right2D).Modifiers.Add(NewObject<UInputModifierDeadZone>(Controls));
+}
 void AShopPawn::BeginPlay(){
  Super::BeginPlay();
+ BuildControls();
  Spatial=NewObject<USoundAttenuation>(this);
  Spatial->Attenuation.bSpatialize=true;
  Spatial->Attenuation.bAttenuate=true;
@@ -406,7 +431,6 @@ void AShopPawn::Tick(float Dt){
  Super::Tick(Dt);
  auto C=Cast<APlayerController>(GetController()); if(!C||!State||!Door||!Light)return;
  auto Hit=[C](FKey K){return C->WasInputKeyJustPressed(K);};
- auto Axis=[C](FKey K){return C->GetInputAnalogKeyState(K);};
  bool Use=Hit(EKeys::E)||Hit(EKeys::Gamepad_FaceButton_Bottom)||Hit(EKeys::Enter);
  bool Back=Hit(EKeys::Escape)||Hit(EKeys::Gamepad_FaceButton_Right);
  bool Alt=Hit(EKeys::Gamepad_FaceButton_Left);
@@ -521,10 +545,13 @@ void AShopPawn::Tick(float Dt){
  if(Hit(EKeys::F5)&&State->Stage!=3)Save(TEXT("HSII_manual"));
  if(Hit(EKeys::F9)){Load(TEXT("HSII_manual"));return;}
  if(Hit(EKeys::F)||Hit(EKeys::Gamepad_FaceButton_Top))Torch->ToggleVisibility();
- AddControllerYawInput(Sensitivity*(Axis(EKeys::MouseX)+Dt*100*Axis(EKeys::Gamepad_RightX)));
- AddControllerPitchInput((InvertY?1.f:-1.f)*Sensitivity*(Axis(EKeys::MouseY)+Dt*75*Axis(EKeys::Gamepad_RightY)));
- AddMovementInput(GetActorForwardVector(),C->IsInputKeyDown(EKeys::W)-C->IsInputKeyDown(EKeys::S)+Axis(EKeys::Gamepad_LeftY));
- AddMovementInput(GetActorRightVector(),C->IsInputKeyDown(EKeys::D)-C->IsInputKeyDown(EKeys::A)+Axis(EKeys::Gamepad_LeftX));
+ if(!ControlsAdded&&Controls)if(auto Sub=ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(C->GetLocalPlayer())){Sub->AddMappingContext(Controls,0);ControlsAdded=true;}
+ auto Value=[C](UInputAction* A){auto In=Cast<UEnhancedPlayerInput>(C->PlayerInput);return In&&A?In->GetActionValue(A).Get<FVector2D>():FVector2D::ZeroVector;};
+ const FVector2D Move=Value(MoveAction),Look=Value(LookAction),Stick=Value(StickLookAction);
+ AddControllerYawInput(Sensitivity*(Look.X+Dt*100*Stick.X));
+ AddControllerPitchInput((InvertY?1.f:-1.f)*Sensitivity*(Look.Y+Dt*75*Stick.Y));
+ AddMovementInput(GetActorForwardVector(),Move.Y);
+ AddMovementInput(GetActorRightVector(),Move.X);
  auto Near=[this](double X,double Y){return FVector::Dist2D(GetActorLocation(),FVector(X,Y,0))<190;};
  CardTime-=Dt;
  const int32 Zone=AreaOf(GetActorLocation());
@@ -673,7 +700,17 @@ void AShopPawn::Tick(float Dt){
  // Adaptive pursuit: speed depends on the keeper's trust and on the torch.
  Stalker->SetActorHiddenInGame(false);
  FVector From=Stalker->GetActorLocation(), To=GetActorLocation();To.Z=0;
- const FVector Dir=(To-From).GetSafeNormal2D();
+ FVector Dir=(To-From).GetSafeNormal2D();
+ // Local steering: if a solid prop or wall is in the way, take the nearest open heading instead.
+ {
+  FCollisionQueryParams Q(TEXT("Pursuer"),false);Q.AddIgnoredActor(Stalker);Q.AddIgnoredActor(this);
+  auto Open=[&](const FVector& D){FHitResult H;const FVector A=From+FVector(0,0,100);
+   return !GetWorld()->SweepSingleByChannel(H,A,A+D*110,FQuat::Identity,ECC_Visibility,FCollisionShape::MakeSphere(32),Q);};
+  if(!Open(Dir))for(float Turn:{35.f,-35.f,70.f,-70.f,105.f,-105.f}){
+   const FVector Heading=Dir.RotateAngleAxis(Turn,FVector::UpVector);
+   if(Open(Heading)){Dir=Heading;break;}
+  }
+ }
  // It stands in the doorway for a moment before it moves, giving the player a head start.
  const bool Emerging=ShopRules::Seconds(State->Trust)-Timer<1.5f;
  Stalker->SetActorLocationAndRotation(From+Dir*(Emerging?0.f:ShopRules::StalkerSpeed(State->Trust,Torch->IsVisible()))*Dt,Dir.Rotation());
