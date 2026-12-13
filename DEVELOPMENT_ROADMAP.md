@@ -1,17 +1,21 @@
-# Resume checklist
-- [x] Verify both local sequel backups and isolate migration branch.
-- [x] Compare source commit to GitHub main and inventory cast and local sources.
-- [x] Verify 180 supplementary source files and keep them outside Git.
-- [x] Write prototype and run standalone rule regression tests.
-- [ ] Finish drive search and reconcile any other checkouts or archives.
-- [ ] Restore UE 5.9 via Epic. Confirm Engine/Source/Runtime/Core/Public/CoreMinimal.h. Generate project files with Build.bat -ProjectFiles -Project="D:\UnrealProjects\HS_of_Death_II\Unreal\HSII.uproject" -Game -Engine.
-- [ ] Run Open_Editor.bat and repair compiler diagnostics. Review Archive commandlet log and imported paths. Run Import_Assets.bat after configuring compatible importers. Audit Saved/AssetImport.json, format errors and existing assets.
-- [ ] Export copies of each vroid_export model from VRoid Studio via Export as VRM into LocalSources/VRM using the character name. Match VRM version to a verified UE 5.9 importer. Check identity, skin, hair, expressions, eyes, clothing, physics and licensed animation retargeting on all nine inside the editor.
-- [ ] Replace test geometry with reviewed environments. Port approved scenes from LocalSources/game and reconcile the two design drafts. Implement audio, UMG, accessibility and remaining gameplay systems.
-- [ ] Run Run_Tests.bat and inspect reports. Validate maps, test PIE and standalone through both outcomes, retry, reload, transitions, controls and settings. Capture rendered evidence.
-- [ ] Run Build_Game.bat, test Play_Game.bat and profile at each requested resolution. Gate Shipping on passing validation. Review branch before push. Never merge automatically.
+# HS of Death II | persistent migration checklist
 
-## 2026-12-13 resume 08:07 local
-- [x] Confirm restored UE headers, generate Visual Studio solutions, build HSIIEditor and repeat native rules.
-- [x] Implement spatial sound cue hooks, randomized cues, volume control and checkpoint automation.
-- [ ] Verify asset imports and listen to effects. Check the automation report and game build before packaging.
+## Complete in local development
+- [x] Verify backup manifests for both local sequel checkouts and isolate migration/ue59.
+- [x] Compare base to GitHub, inventory all known sequel sources and stage local-only files.
+- [x] Restore engine detection and generate UE 5.9 project files. Build the initial editor module and run both native and Unreal tests.
+- [x] Import and load 82 sprites, 64 other images and 41 sounds. Validate the imported assets and compile Blueprints.
+- [x] Build non-canonical shop, keeper, evidence, two puzzles, branching timer, retry and exit. Add movement, footsteps, sound captions and evidence inspection.
+- [x] Start PIE in the original module. Package and run the later Development executable with synthetic controller and keyboard tests at three resolutions.
+- [x] Capture Insights traces, images and hardware counters. Compare the shadow optimization against the earlier build.
+
+## Resume next
+- [ ] Keep the user's live editor session intact. When closed, run Open_Editor.bat and Run_Tests.bat. Verify the new editor module including the PIE route. Repeat editor content validation for the new material. Check the runtime world visually.
+- [ ] Use Lite for the pinned VRM4U release if still missing. Run Install_VRM4U.ps1 on the archive. Verify the plugin inside UE 5.9 before importing. Do not assume an engine version label ensures compatibility.
+- [ ] VRoid Studio 2.16.0 must open each original from vroid_export and use Export as VRM. Save Ace.vrm, Daniel.vrm, Emma.vrm, Jeremy.vrm, John.vrm, Sam.vrm, Sandra.vrm, Victor.vrm and Willow.vrm into LocalSources/VRM without saving changes to the originals. Preserve author and licensing metadata. Select the VRM version supported by the verified importer.
+- [ ] Test one copy first. Compare materials, hair, eyes, clothing, face morphs and proportions with the source. Then repeat for all nine. Set up blinking, speech and licensed retargeted locomotion and interaction clips.
+- [ ] Review the opening and Act 2 drafts with the RenPy sources. Port the cold open and canonical scene logic before replacing any prototype outcomes. Restore the adult variants only from approved source art.
+- [ ] Build the final shop as an authored level, complete machinery animation, reactive danger and sound, enhanced input mappings, UMG, persistent accessibility options and expanded inventory. Review content rights before any distribution.
+- [ ] Run full traversal, physical controller and mouse/keyboard, manual settings, audio listening, interrupted-save, repeated transitions, and extended memory and asset-streaming tests.
+- [ ] Repeat profiling without competing editor memory use. Address native 4K and startup PSO hitches before release. Produce Shipping only after the validation gates pass.
+- [ ] Review branch for private assets and credentials. Push only when authenticated write access is available. Never merge into main automatically.

@@ -26,10 +26,18 @@ public:
  UPROPERTY() TObjectPtr<class USpotLightComponent> Torch;
  UPROPERTY() TObjectPtr<class UPointLightComponent> Light;
  UPROPERTY() TObjectPtr<AActor> Door;
+ UPROPERTY() TObjectPtr<class UTexture2D> Cover;
  FString Prompt,Message,Typed,SlotPrefix;
  int32 Panel=1, Dial=0;
  float Timer=0,Notice=0;
  bool Steady=false;
+ float Phase=0, FootTime=0;
+ UPROPERTY() TArray<TObjectPtr<class UStaticMeshComponent>> Parts;
+ UPROPERTY() TObjectPtr<class UAudioComponent> Footsteps;
+ TArray<FVector> Rest;
+ bool Subtitles=true;
+ FString Caption;
+ float CaptionTime=0;
  float Volume=0.75f, NextNoise=12.f;
  UPROPERTY() TObjectPtr<class USoundAttenuation> Spatial;
  UPROPERTY() TMap<FName,TObjectPtr<class USoundBase>> Sounds;

@@ -1,10 +1,10 @@
-# Current blockers and limitations
-1. Epic recorded a paused and failed install. The editor binaries exist, but Engine/Source is missing. Build.bat fails at its directory guard. Resume the UE 5.9 installation and verify it with Engine Source selected in the launcher. Creating an empty Source directory cannot supply the headers.
-2. Windows UI control failed to connect to its native pipe. Launcher repair and VRoid interaction were unavailable. No confirmed compatible VRM importer or Blender installation. No verified HSII-UE5.zip.
-3. GitHub connector reports pull only. Local Git resolves GitHub through github-games, which failed DNS. No remote publication. Do not publish LocalSources, private design material, converted content or captured logs without reviewing rights and scope.
-4. The shop is an uncompiled greybox. Engine Entry, camera collision, procedural actors, light exposure, controller polling, text focus and packaging need live testing. NPC text is keyword-based. Save slots store progression and position only. Manual save is disabled in the timed sequence.
-5. No verified audio import, spatial mix, voices, retargeting, character animation, VRM conversion, final materials, UMG screens, Enhanced Input mapping assets, Niagara effects, MetaSounds, accessibility suite, adaptive pacing, full narrative or shipping build. Rendering options are configuration only.
-6. Do not launch simultaneous projects sharing Unreal/Content. The Archive descriptor is for the one-off content import probe only. Check its log before retrying imports. A successful asset load is insufficient to verify a character.
+# Known issues
 
-## 2026-12-13 resume
-Items 1 and 4 above are superseded for compilation. UE headers restored. Editor target compiles. Set UBA_ROOT to the absolute Unreal/Saved/UBA directory in the process before running UBT or UAT. Root build scripts now do this. The installed compiler version warning did not prevent the editor build. Spatial sound hooks require imported sound waves and playback verification.
+- The packaged prototype is more recent than the module in the user's running editor. Do not close an active session or replace a loaded DLL. After the user saves and closes it, run Open_Editor.bat to build the latest source.
+- Nine editable VRoid originals and 82 imported images exist. No verified VRM export, importer installation, skeletal mesh, facial rig, retargeting or final animation is present. The procedural figures and movement are temporary.
+- The network connection to GitHub was refused. Lite opened a new tab but browser and desktop automation were unavailable. The pinned importer script has not downloaded or installed the binary. The repository connector was read-only. No push was confirmed.
+- Do not stage the current generated DefaultEngine.ini wholesale. Unreal added a local Android file server token. LocalSources, imported game assets, traces and binaries remain outside Git.
+- The 3D shop loads from native code in Entry. It is not an authored level. The menu, captions and controls use the HUD. Enhanced Input is enabled but there are no dedicated mapping assets or UMG screens. Typed dialogue recognizes HIDE. Other replies share the evidence. Two prototype outcomes do not implement the full story.
+- The prototype does not implement the complete opening film, later scenes, all settings persistence, full accessibility, first-class inventory UI, a full adaptive audio mix, final visual effects or a complete survival campaign. Escape during PIE can stop the session. The packaged launcher is preferable for controls.
+- Frame timing depends on background editor load. Initial PSO compilation can hitch. Long-term memory behavior and streaming remain unverified. The warm route is not a production benchmark.
+- Local audio and imagery are development sources. Review rights before any distribution. The Development build is for local testing only.

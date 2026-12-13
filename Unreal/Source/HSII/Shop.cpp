@@ -1,11 +1,15 @@
 #include "Shop.h"
 #include "ShopRules.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/Texture2D.h"
+#include "Components/AudioComponent.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "Misc/PackageName.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
@@ -22,15 +26,25 @@ AShopMode::AShopMode(){ DefaultPawnClass=AShopPawn::StaticClass(); HUDClass=ASho
 AShopPawn::AShopPawn(){
  PrimaryActorTick.bCanEverTick=true;
  auto Arm=CreateDefaultSubobject<USpringArmComponent>("Arm");
- Arm->SetupAttachment(GetRootComponent()); Arm->TargetArmLength=235; Arm->bUsePawnControlRotation=true;
- Arm->SocketOffset=FVector(0,45,65);
+ Arm->SetupAttachment(GetRootComponent()); Arm->TargetArmLength=297; Arm->bUsePawnControlRotation=true;
+ Arm->SocketOffset=FVector(0,62,80);
  auto Cam=CreateDefaultSubobject<UCameraComponent>("View"); Cam->SetupAttachment(Arm);
+ Cam->PostProcessSettings.bOverride_AutoExposureBias=true;
+ Cam->PostProcessSettings.AutoExposureBias=-1.6f;
  Torch=CreateDefaultSubobject<USpotLightComponent>("Torch"); Torch->SetupAttachment(Cam);
- Torch->SetRelativeLocation(FVector(30,0,0)); Torch->Intensity=18000; Torch->AttenuationRadius=1450;
+ Torch->SetRelativeLocation(FVector(225,-8,-18)); Torch->Intensity=1100; Torch->AttenuationRadius=1450;
  Torch->SetOuterConeAngle(26);
+ Torch->SetCastShadows(false);
  GetCharacterMovement()->MaxWalkSpeed=250;
 }
 void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
+ if(Name==TEXT("knock_three"))Caption=TEXT("[Three knocks at the door]");
+ else if(Name==TEXT("whisper_behind"))Caption=TEXT("[Whisper behind you]");
+ else if(Name==TEXT("door_open_creaky"))Caption=TEXT("[The door creaks open]");
+ else if(Name==TEXT("heartbeat_fast"))Caption=TEXT("[Heartbeat quickens]");
+ else if(Name==TEXT("clock_chime"))Caption=TEXT("[Chime]");
+ else Caption=TEXT("[Click]");
+ CaptionTime=1.5f;
  if(auto Sound=Sounds.Find(Name); Sound && Volume>0)
   UGameplayStatics::PlaySoundAtLocation(this,Sound->Get(),Where,Volume,Pitch,0.f,Spatial);
 }
@@ -41,44 +55,155 @@ void AShopPawn::BeginPlay(){
  Spatial->Attenuation.bAttenuate=true;
  Spatial->Attenuation.AttenuationShapeExtents=FVector(200,0,0);
  Spatial->Attenuation.FalloffDistance=1500;
- for(const TCHAR* Key:{TEXT("clock_chime"),TEXT("knock_three"),TEXT("door_open_creaky"),TEXT("heartbeat_fast"),TEXT("whisper_behind"),TEXT("clock_tick_tock_01")}){
+ for(const TCHAR* Key:{TEXT("footsteps_normal"),TEXT("clock_chime"),TEXT("knock_three"),TEXT("door_open_creaky"),TEXT("heartbeat_fast"),TEXT("whisper_behind"),TEXT("clock_tick_tock_01")}){
   const FString Path=FString(TEXT("/Game/Archive/game/audio/sfx/"))+Key;
   if(FPackageName::DoesPackageExist(Path)){
    if(auto Sound=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Key))) Sounds.Add(FName(Key),Sound);
   }
  }
+ Footsteps=NewObject<UAudioComponent>(this);
+ Footsteps->SetupAttachment(GetRootComponent());
+ Footsteps->bAutoActivate=false;
+ Footsteps->RegisterComponent();
+ Footsteps->SetSound(Sounds.FindRef(TEXT("footsteps_normal")));
+ Cover=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Archive/game/images/bg/LibraryStudyArea_Night1.LibraryStudyArea_Night1"));
  State=NewObject<UShopSave>(this);
  SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
  auto Cube=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
- auto Box=[&](FVector P,FVector S,bool Body=false){
- auto A=Body?static_cast<AActor*>(this):GetWorld()->SpawnActor<AActor>();
- auto M=NewObject<UStaticMeshComponent>(A);
- if(Body){M->SetupAttachment(GetRootComponent());M->SetCollisionEnabled(ECollisionEnabled::NoCollision);}
- else A->SetRootComponent(M);
- M->SetStaticMesh(Cube); M->SetRelativeLocation(P); M->SetRelativeScale3D(S); M->RegisterComponent();
- return A;
+ auto Ball=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+ auto Drum=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+ auto Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Shop/M_Shop.M_Shop"));
+ if(!Base||!Cube||!Ball||!Drum){UE_LOG(LogTemp,Error,TEXT("Shop geometry missing"));return;}
+ auto Paint=[&](FLinearColor Color,float Rough=.6f,float Glow=0.f){
+  auto Mat=UMaterialInstanceDynamic::Create(Base,this);
+  Mat->SetVectorParameterValue(TEXT("Tint"),Color);
+  Mat->SetVectorParameterValue(TEXT("Glow"),Color*Glow);
+  Mat->SetScalarParameterValue(TEXT("Rough"),Rough);
+  return Mat;
  };
- Box({400,0,-10},{20,14,0.2});
- Box({400,0,410},{20,14,0.2});
+ auto Wall=Paint({.13,.19,.17}), Floor=Paint({.12,.13,.13},.23f);
+ auto Steel=Paint({.045,.055,.06},.35f),Wood=Paint({.23,.095,.04});
+ auto Ivory=Paint({.68,.61,.42}),Rust=Paint({.33,.06,.024},.43f);
+ auto Gold=Paint({.91,.47,.12},.4f,.18f),Ink=Paint({.012,.018,.026});
+ auto Blue=Paint({.04,.38,.9},.4f,1.2f),Ice=Paint({.6,.95,1},.4f,4);
+ auto Red=Paint({1,.048,.01},.4f,4), Coat=Paint({.065,.09,.135});
+ auto Box=[&](FVector Pos,FVector Size,UMaterialInterface* Mat,UStaticMesh* Shape=nullptr,bool Solid=true,AActor* Parent=nullptr){
+  auto A=Parent?Parent:GetWorld()->SpawnActor<AActor>();
+  auto M=NewObject<UStaticMeshComponent>(A);
+  if(Parent){M->SetupAttachment(A->GetRootComponent());Parts.Add(M);Rest.Add(Pos);} else A->SetRootComponent(M);
+  if(!Solid){M->SetCollisionEnabled(ECollisionEnabled::NoCollision);if(Parent)M->SetCastShadow(false);}
+  M->SetStaticMesh(Shape?Shape:Cube);M->SetMaterial(0,Mat);
+  M->SetRelativeLocation(Pos);M->SetRelativeScale3D(Size);M->RegisterComponent();
+  return A;
+ };
+ TMap<TPair<UStaticMesh*,UMaterialInterface*>,UInstancedStaticMeshComponent*> Groups;
+ auto Detail=[&](FVector Pos,FVector Size,UMaterialInterface* Mat,UStaticMesh* Shape=nullptr){
+  // Static set dressing shares draw calls by mesh and finish. Only solid scenery casts shadows.
+  UStaticMesh* MeshAsset=Shape?Shape:Cube;
+  auto& Batch=Groups.FindOrAdd(TPair<UStaticMesh*,UMaterialInterface*>(MeshAsset,Mat));
+  if(!Batch){
+   auto OwnerActor=GetWorld()->SpawnActor<AActor>();
+   Batch=NewObject<UInstancedStaticMeshComponent>(OwnerActor);
+   OwnerActor->SetRootComponent(Batch);
+   Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+   Batch->SetCanEverAffectNavigation(false);
+   Batch->SetCastShadow(false);
+   Batch->SetStaticMesh(MeshAsset);
+   Batch->SetMaterial(0,Mat);
+   Batch->RegisterComponent();
+  }
+  Batch->AddInstance(FTransform(FQuat::Identity,Pos,Size));
+ };
+ Box({400,0,-10},{20,14,.2},Floor);
+ Box({400,0,410},{20,14,.2},Steel);
+ for(int i=-5;i<14;++i) Detail({i*100.,0,.1},{.009,14,.002},Ink);
+ for(int i=-6;i<=6;++i) Detail({400,i*100.,.1},{20,.009,.002},Ink);
  for(int i:{-1,1}){
- Box({400,i*700.,200},{20,.2,4});
- Box({950,i*220.,85},{.7,2.7,1.7});
- Box({400,i*390.,200},{.2,6.2,4});
+  Box({400,i*700.,200},{20,.2,4},Wall);
+  Box({950,i*220.,85},{.7,2.7,1.7},Steel);
+  Box({400,i*390.,200},{.2,6.2,4},Wall);
+  Detail({387,i*390.,100},{.07,6.2,.08},Gold);
+  Detail({387,i*390.,15},{.07,6.2,.3},Steel);
+  Detail({382,i*90.,135},{.32,.18,2.7},Steel);
+  Detail({378,i*90.,158},{.4,.08,.18},Red);
+  for(int j=0;j<3;++j){
+   const double X=880+j*70.;
+   Detail({X,i*245.,167},{.32,.32,3.34},j==1?Rust:Steel,Drum);
+   for(int k=0;k<4;++k)Detail({X,i*245.,60.+80*k},{.36,.36,.09},Gold,Drum);
+  }
+  for(int j=0;j<4;++j)Detail({908,i*220.,40.+j*35},{.16,2.5,.05},Rust);
+  // Shop shelving and rows of tins along both outer walls.
+  for(int j=0;j<4;++j){
+   const double X=-365.+j*194;
+   Box({X,i*664.,110},{1.88,.36,2.2},Wood);
+   for(int k=0;k<5;++k){
+    double Z=20.+k*43;
+    Detail({X,i*628.,Z},{1.88,.44,.05},Steel);
+    for(int b=0;b<8;++b){
+     if((j*7+k*3+b)%5==0)continue;
+     const double H=16.+((b+k+j)%4)*4;
+     Detail({X-76.+b*21,i*627.,Z+H/2+3},{.15,.15,H/100.},b%3==0?Rust:b%3==1?Ivory:Gold,Drum);
+    }
+   }
+  }
  }
- Box({-600,0,200},{.2,14,4}); Box({1400,0,200},{.2,14,4});
- Door=Box({400,0,195},{.18,1.6,3.9});
- Box({0,0,10},{.44,.32,.78},true); Box({0,0,65},{.31,.3,.33},true);
- for(int i:{-1,1}) Box({0,i*12.,-53},{.18,.2,.7},true);
- Box({100,-460,50},{3,.8,1}); Box({100,-460,104},{.45,.3,.08});
- Box({100,460,72},{.5,.4,1.44}); Box({100,460,163},{.34,.34,.34});
- for(int i=-1;i<=1;++i) Box({-520,i*360.,75},{.6,.7,1.5});
- Box({820,0,60},{.8,1.5,1.2});
- Box({1350,0,120},{.2,1.6,2.4});
+ Box({-600,0,200},{.2,14,4},Wall);Box({1400,0,200},{.2,14,4},Wall);
+ Door=Box({400,0,135},{.18,1.6,2.7},Rust);
+ Box({400,0,335},{.25,1.6,1.3},Wall);
+ Detail({378,0,265},{.36,2,.18},Steel);
+ Detail({358,0,265},{.05,1.5,.055},Red);
+ for(int i=-2;i<=5;++i){
+  Detail({i*220.,0,377},{.14,13.8,.21},Ink);
+  if(i%2==0)Detail({i*220.,0,358},{.12,2.2,.08},i>1?Red:Ice);
+ }
+ // Temporary stylized figures, independent of the unconverted VRoid models.
+ auto Person=[&](AActor* Parent,FVector Root,UMaterialInterface* Jacket){
+  auto Part=[&](FVector Offset,FVector Size,UMaterialInterface* Mat,UStaticMesh* Shape){
+   return Box(Root+Offset,Size,Mat,Shape,false,Parent);
+  };
+  Part({0,0,109},{.39,.56,.78},Jacket,Ball);
+  Part({0,0,143},{.24,.26,.18},Rust,Drum);
+  Part({0,0,161},{.3,.29,.35},Ivory,Ball);
+  Part({-4,0,169},{.32,.33,.3},Ink,Ball);
+  for(int i:{-1,1}){
+   Part({0,i*12.,46},{.18,.18,.82},Ink,Drum);
+   Part({4,i*12.,6},{.3,.19,.14},Steel,Ball);
+   Part({0,i*26.,110},{.16,.16,.62},Jacket,Ball);
+   Part({0,i*26.,80},{.11,.11,.17},Ivory,Ball);
+  }
+ };
+ Person(this,{0,0,-88},Coat);
+ Box({100,460,48},{.42,.42,.96},Ink,Drum);
+ Person(nullptr,{100,460,0},Wood);
+ Box({100,-460,50},{3,.8,1},Wood);
+ Box({100,-460,101},{3.1,.88,.06},Steel);
+ Detail({100,-440,105},{.36,.24,.02},Blue);
+ Detail({-5,-465,120},{.46,.45,.35},Ivory);
+ Detail({-5,-441,126},{.36,.04,.12},Ink);
+ for(int i=-1;i<=1;++i){
+  Box({-520,i*360.,75},{.6,.7,1.5},Wood);
+  Detail({-520,i*360.,154},{.68,.78,.08},Steel);
+  Detail({-520,i*360.,159},{.48,.48,.08},Gold,Drum);
+  Detail({-520,i*360.,165},{.43,.43,.27},Gold,Ball);
+  Detail({-520,i*360.,181},{.09,.09,.08},Ivory,Drum);
+ }
+ Box({820,0,60},{.8,1.5,1.2},Steel);
+ Detail({820,0,126},{.58,.58,.12},Gold,Drum);
+ Detail({820,0,135},{.43,.43,.08},Ink,Drum);
+ for(int i=0;i<10;++i){
+  double Angle=i*UE_DOUBLE_PI/5.;
+  Detail({820+32*FMath::Cos(Angle),32*FMath::Sin(Angle),122},{.045,.045,.04},Ice,Drum);
+ }
+ for(int i=-3;i<=3;++i)Detail({778,i*15.,88},{.04,.06,.32},Rust);
+ Box({1350,0,120},{.2,1.6,2.4},Wood);
+ Detail({1335,0,245},{.12,1.4,.12},Ice);
+ Detail({1336,53,110},{.1,.09,.46},Gold);
+
  for(int i=0;i<2;i++){
  auto A=GetWorld()->SpawnActor<AActor>();
  auto L=NewObject<UPointLightComponent>(A); A->SetRootComponent(L);
  L->SetWorldLocation({i*900.,0,320}); L->SetLightColor(i?FLinearColor(1,.12,.04):FLinearColor(.35,.58,1));
- L->SetIntensity(1600); L->SetAttenuationRadius(950); L->RegisterComponent(); Light=L;
+ L->SetIntensity(i?1600:3400); L->SetAttenuationRadius(950); L->RegisterComponent(); Light=L;
  }
 }
 void AShopPawn::Save(const FString& Slot){
@@ -93,20 +218,56 @@ void AShopPawn::Load(const FString& Slot){
 }
 void AShopPawn::Tick(float Dt){
  Super::Tick(Dt);
- auto C=Cast<APlayerController>(GetController()); if(!C||!State)return;
+ auto C=Cast<APlayerController>(GetController()); if(!C||!State||!Door||!Light)return;
  auto Hit=[C](FKey K){return C->WasInputKeyJustPressed(K);};
  auto Axis=[C](FKey K){return C->GetInputAnalogKeyState(K);};
  bool Use=Hit(EKeys::E)||Hit(EKeys::Gamepad_FaceButton_Bottom)||Hit(EKeys::Enter);
  bool Back=Hit(EKeys::Escape)||Hit(EKeys::Gamepad_FaceButton_Right);
  bool Alt=Hit(EKeys::Gamepad_FaceButton_Left);
  Notice-=Dt;
- Door->SetActorLocation({400,0,(State->Stage==2||State->Stage==3)?650.:195.});
+ CaptionTime-=Dt;
+ const float Speed=GetVelocity().Size2D();
+ const bool Running=C->IsInputKeyDown(EKeys::LeftShift)||C->IsInputKeyDown(EKeys::Gamepad_LeftThumbstick);
+ GetCharacterMovement()->MaxWalkSpeed=Running?445.f:240.f;
+ const float Stride=FMath::Clamp(Speed/240.f,0.f,1.35f);
+ Phase+=Dt*(Speed/21.f);
+ const double Swing=FMath::Sin(Phase)*Stride;
+ const double Breath=FMath::Sin(GetWorld()->GetTimeSeconds()*(State->Stage==3?5.:1.8));
+ if(Parts.Num()==12){
+  for(int i=0;i<4;i++){
+   FVector Location=Rest[i];Location.Z+=Breath*1.1+FMath::Abs(Swing)*1.6;
+   Parts[i]->SetRelativeLocation(Location);
+  }
+  for(int side=0;side<2;side++){
+   const int first=4+4*side;
+   for(int j=0;j<4;j++){
+    const int index=first+j;
+    const bool Leg=j<2;
+    const double Angle=Swing*(side?1.:-1.)*(Leg?.41:-.38);
+    FVector Location=Rest[index];
+    const double Radius=(Leg?0.:51.)-Location.Z;
+    Location.X+=Radius*FMath::Sin(Angle);
+    Location.Z+=Radius*(1.-FMath::Cos(Angle));
+    Parts[index]->SetRelativeLocationAndRotation(Location,FRotator(j==1?0:FMath::RadiansToDegrees(Angle),0,0));
+   }
+  }
+ }
+
+ if(Panel==0&&Speed>30&&GetCharacterMovement()->IsMovingOnGround()&&Volume>0){
+  Footsteps->SetVolumeMultiplier(Volume*.26f);
+  Footsteps->SetPitchMultiplier(Running?1.55f:1.f);
+  if(!Footsteps->IsPlaying())Footsteps->Play();
+ }else if(Footsteps->IsPlaying())Footsteps->Stop();
+ const double DoorHeight=(State->Stage==2||State->Stage==3)?650.:135.;
+ if(Door->GetActorLocation().Z!=DoorHeight)Door->SetActorLocation({400,0,DoorHeight});
  if(Panel==1){
  if(Use){State=NewObject<UShopSave>(this);SetActorLocation(State->Position);Panel=2;Dial=0;Timer=0;C->SetControlRotation(FRotator::ZeroRotator);}
  else if(Hit(EKeys::C)||Alt)Load(TEXT("HSII_auto"));
  else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top))Panel=3;
  return;}
+ if(Panel==7){if(Back||Use||Hit(EKeys::I)||Hit(EKeys::Gamepad_Special_Left))Panel=0;return;}
  if(Panel==3){
+ if(Hit(EKeys::T)||Hit(EKeys::Gamepad_RightShoulder))Subtitles=!Subtitles;
  auto G=UGameUserSettings::GetGameUserSettings();
  if(Use){G->SetOverallScalabilityLevel((G->GetOverallScalabilityLevel()+1)%4);G->ApplySettings(false);}
  if(Alt||Hit(EKeys::F))Steady=!Steady;
@@ -131,6 +292,7 @@ void AShopPawn::Tick(float Dt){
   Cue(Close?TEXT("whisper_behind"):TEXT("knock_three"),Close?GetActorLocation()-GetActorForwardVector()*230:FVector(400,0,140));
   NextNoise=FMath::FRandRange(16.f,34.f);
  }
+ if(Hit(EKeys::I)||Hit(EKeys::Gamepad_Special_Left)){Panel=7;return;}
  if(Hit(EKeys::F5)&&State->Stage!=3)Save(TEXT("HSII_manual"));
  if(Hit(EKeys::F9)){Load(TEXT("HSII_manual"));return;}
  if(Hit(EKeys::F)||Hit(EKeys::Gamepad_FaceButton_Top))Torch->ToggleVisibility();
@@ -141,10 +303,10 @@ void AShopPawn::Tick(float Dt){
  auto Near=[this](double X,double Y){return FVector::Dist2D(GetActorLocation(),FVector(X,Y,0))<190;};
  Prompt=TEXT("Look left for the blue card");
  int32& Step=State->Stage;
- if(Step==0&&Near(100,-460)){Prompt=TEXT("E   Inspect handwritten price card");if(Use){Step=1;Save(TEXT("HSII_auto"));}}
+ if(Step==0&&Near(100,-460)){Prompt=TEXT("E / A   Inspect handwritten price card");if(Use){Step=1;Save(TEXT("HSII_auto"));}}
  else if(Step==1){
  Prompt=TEXT("Find the keeper opposite the counter");
- if(Near(100,460)){Prompt=TEXT("E   Talk to keeper");if(Use){Typed.Empty();Panel=4;}}}
+ if(Near(100,460)){Prompt=TEXT("E / A   Talk to keeper");if(Use){Typed.Empty();Panel=4;}}}
  else if(Step==4){
  Prompt=FString::Printf(TEXT("Three chimes behind the entrance. Repeat the card time.   %d / 3"),State->Chimes);
  for(int i=-1;i<=1;++i){
@@ -165,30 +327,56 @@ void AShopPawn::Tick(float Dt){
  if(Near(820,0)){
  Prompt=FString::Printf(TEXT("Dial %d    Q / X rotate    E / A confirm"),Dial);
  if(Hit(EKeys::Q)||Alt){Dial=ShopRules::Rotate(Dial);Cue(TEXT("clock_tick_tock_01"),FVector(820,0,120));}
- if(Use){if(ShopRules::Unlock(Step,Dial)){Step=3;Cue(TEXT("heartbeat_fast"),GetActorLocation());Timer=ShopRules::Seconds(State->Trust);}
+ if(Use){if(ShopRules::Unlock(Step,Dial)){Step=3;Notice=0;Cue(TEXT("heartbeat_fast"),GetActorLocation());Timer=ShopRules::Seconds(State->Trust);}
  else {Message=TEXT("The room echoes the wrong number.");Notice=2;}}}}
  else if(Step==3){
  Timer-=Dt;Prompt=FString::Printf(TEXT("Reach the far exit!  %.1f"),Timer);
  if(ShopRules::Outcome(Timer,false,State->Trust)<0){Panel=5;return;}
- if(Near(1350,0)){Prompt=TEXT("E   Leave");if(Use)Panel=6;}}
+ if(Near(1350,0)){Prompt=TEXT("E / A   Leave");if(Use)Panel=6;}}
  Light->SetIntensity(Step==3&&!Steady?800+650*FMath::Sin(GetWorld()->GetTimeSeconds()*3):1600);
 }
 void AShopHUD::DrawHUD(){
  Super::DrawHUD();
  auto P=Cast<AShopPawn>(GetOwningPawn());if(!P||!P->State||!Canvas)return;
+ const float W=Canvas->SizeX,H=Canvas->SizeY,S=FMath::Min(W/1280.f,H/720.f);
+ const FLinearColor Paper(.93f,.84f,.68f),Accent(.94f,.19f,.095f);
+ if(P->Panel==1){
+  DrawRect(FLinearColor::Black,0,0,W,H);
+  if(P->Cover){
+   const float Scale=FMath::Max(W/16.f,H/9.f);
+   DrawTexture(P->Cover,(W-16*Scale)*.5f,(H-9*Scale)*.5f,16*Scale,9*Scale,0,0,1,1,FLinearColor(.63,.66,.75));
+  }
+  for(int i=0;i<128;++i)DrawRect(FLinearColor(0,0,0,.94f*FMath::Square(1-i/128.f)),i*W/128,0,W/128,H);
+  auto Label=[&](const FString& Text,float X,float Y,float Size,FLinearColor Color){
+   DrawText(Text,Color,W*.075f+X*S,H*.5f+Y*S,GEngine->GetLargeFont(),Size*S);
+  };
+  Label(TEXT("P E N D L E Y    I N T E R A C T I V E"),0,-235,.75f,Paper);
+  Label(TEXT("HS OF DEATH"),0,-175,3.2f,Paper);
+  Label(TEXT("II"),274,-175,3.2f,Accent);
+  DrawRect(Accent,W*.075f,H*.5f-72*S,64*S,3*S);
+  Label(TEXT("NEW GAME"),0,-18,1.2f,Paper);Label(TEXT("ENTER   /   A"),242,-13,.75f,Accent);
+  Label(TEXT("CONTINUE"),0,38,1.2f,Paper);Label(TEXT("C   /   X"),242,43,.75f,Accent);
+  Label(TEXT("SETTINGS"),0,94,1.2f,Paper);Label(TEXT("S   /   Y"),242,99,.75f,Accent);
+  Label(TEXT("THE CORNER SHOP     /     NON-CANONICAL PROTOTYPE"),0,248,.68f,Paper);
+  if(P->Notice>0)Label(P->Message,0,175,.85f,Accent);
+  return;
+ }
  FString T=P->Prompt;
  switch(P->Panel){
  case 1:T=TEXT("HS OF DEATH II    /    NON-CANON TEST\n\nEnter / A   New game     C / X   Continue     S / Y   Settings");break;
  case 2:T=TEXT("4:06     /     The corner shop\nThere is a corner shop forty-one doors from my flat.\n\nEnter / A   Enter shop");break;
- case 3:T=FString::Printf(TEXT("Enter / A   Quality %d     F / X   Steady lights %s     Esc / B   Back\nV / Y   Sound %d%%"),UGameUserSettings::GetGameUserSettings()->GetOverallScalabilityLevel(),P->Steady?TEXT("ON"):TEXT("OFF"),FMath::RoundToInt(P->Volume*100));break;
+ case 7:T=P->State->Stage?TEXT("EVIDENCE    /    BLUE CARD\nHandwritten in blue marker. The figures read 4:06."):TEXT("EVIDENCE    /    EMPTY"); T+=P->State->Trust>0?TEXT("\nYou showed the keeper the card."):P->State->Trust<0?TEXT("\nYou kept the card hidden."):TEXT(""); T+=TEXT("\nI   /   Enter     Close");break;
+ case 3:T=FString::Printf(TEXT("Enter / A   Quality %d     F / X   Steady lights %s     Esc / B   Back\nV / Y   Sound %d%%     T / RB   Captions %s"),UGameUserSettings::GetGameUserSettings()->GetOverallScalabilityLevel(),P->Steady?TEXT("ON"):TEXT("OFF"),FMath::RoundToInt(P->Volume*100),P->Subtitles?TEXT("ON"):TEXT("OFF"));break;
  case 4:T=TEXT("Keeper: What did you find?\nType HIDE to conceal the card or describe it to share.\nEnter / A   Submit     X   Hide\n> ")+P->Typed;break;
  case 5:T=TEXT("The room closes.    Enter / A   Retry     Esc / B   Menu");break;
  case 6:T=ShopRules::Outcome(P->Timer,true,P->State->Trust)==2?TEXT("Two sets of footsteps outside.    Enter / A   Menu"):TEXT("Only your footsteps.    Enter / A   Menu");break;
- default:T+=TEXT("\nWASD / sticks   Move & look    F / Y   Light    F5 / F9   Save / load");
+ default:T+=TEXT("\nWASD / sticks   Move & look    F / Y   Light    F5 / F9   Save / load    Shift   Run    I   Evidence");
  if(P->State->Stage)T+=TEXT("\nEvidence    Blue card   4:06");
  }
+ if(P->CaptionTime>0&&P->Subtitles&&!P->Panel)DrawText(P->Caption,Paper,W*.38f,H*.1f,GEngine->GetMediumFont(),S*1.4f);
  if(P->Notice>0)T+=TEXT("\n")+P->Message;
- float Y=Canvas->SizeY*(P->Panel?.32f:.70f);
- DrawRect(FLinearColor(0,0,0,.85f),0,Y,Canvas->SizeX,Canvas->SizeY-Y);
- DrawText(T,FLinearColor(.93f,.85f,.7f),35,Y+20,GEngine->GetMediumFont(),FMath::Clamp(Canvas->SizeX/1100.f,.75f,2.f));
+ float Y=H-(P->Panel?212.f:148.f)*S;
+ DrawRect(FLinearColor(.005f,.009f,.012f,.88f),W*.045f,Y,W*.91f,H-Y-20*S);
+ DrawRect(Accent,W*.045f,Y,3*S,H-Y-20*S);
+ DrawText(T,FLinearColor(.93f,.85f,.7f),W*.07f,Y+17*S,GEngine->GetMediumFont(),1.32f*S);
 }
