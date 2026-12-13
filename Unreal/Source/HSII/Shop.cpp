@@ -32,13 +32,15 @@ AShopMode::AShopMode(){ DefaultPawnClass=AShopPawn::StaticClass(); HUDClass=ASho
 AShopPawn::AShopPawn(){
  PrimaryActorTick.bCanEverTick=true;
  auto Arm=CreateDefaultSubobject<USpringArmComponent>("Arm");
- Arm->SetupAttachment(GetRootComponent()); Arm->TargetArmLength=297; Arm->bUsePawnControlRotation=true;
- Arm->SocketOffset=FVector(0,62,80);
- auto Cam=CreateDefaultSubobject<UCameraComponent>("View"); Cam->SetupAttachment(Arm);
+ // First person: the arm is only a pivot at eye height (about 160 cm above the floor).
+ Arm->SetupAttachment(GetRootComponent()); Arm->TargetArmLength=0; Arm->bUsePawnControlRotation=true;
+ Arm->bDoCollisionTest=false; Arm->SetRelativeLocation(FVector(0,0,64));
+ auto Cam=CreateDefaultSubobject<UCameraComponent>("View"); Cam->SetupAttachment(Arm); View=Cam;
  Cam->PostProcessSettings.bOverride_AutoExposureBias=true;
  Cam->PostProcessSettings.AutoExposureBias=-1.6f;
  Torch=CreateDefaultSubobject<USpotLightComponent>("Torch"); Torch->SetupAttachment(Cam);
- Torch->SetRelativeLocation(FVector(225,-8,-18)); Torch->Intensity=1100; Torch->AttenuationRadius=1450;
+ // A phone torch, held low and to the right.
+ Torch->SetRelativeLocation(FVector(12,14,-16)); Torch->Intensity=1100; Torch->AttenuationRadius=1450;
  Torch->SetOuterConeAngle(26);
  Torch->SetCastShadows(false);
  GetCharacterMovement()->MaxWalkSpeed=250;
@@ -212,6 +214,19 @@ void AShopPawn::BeginPlay(){
   }
  };
  Person(this,{0,0,-88},Coat);
+ // First person: the player's own placeholder body is not drawn for the player.
+ for(auto& Part:Parts)Part->SetOwnerNoSee(true);
+ // The phone in the right hand, its screen lit, under the torch.
+ if(View){
+  auto Hold=[&](FVector Pos,FVector Size,UMaterialInterface* Mat){
+   auto M=NewObject<UStaticMeshComponent>(this);
+   M->SetupAttachment(View);M->SetCollisionEnabled(ECollisionEnabled::NoCollision);M->SetCastShadow(false);
+   M->SetStaticMesh(Cube);M->SetMaterial(0,Mat);M->SetRelativeLocation(Pos);M->SetRelativeRotation(FRotator(-20,-12,8));
+   M->SetRelativeScale3D(Size);M->RegisterComponent();
+  };
+  Hold({30,13,-15},{.012,.075,.15},Ink);
+  Hold({29.3,13,-15},{.004,.066,.13},Paint({.25,.35,.5},.2f,.6f));
+ }
  Box({100,460,48},{.42,.42,.96},Ink,Drum);
  Person(nullptr,{100,460,0},Wood);
  Box({100,-460,50},{3,.8,1},Wood);
@@ -267,6 +282,8 @@ void AShopPawn::BeginPlay(){
  };
  // The presence that follows the player through the machine room. Hidden until the escape.
  Stalker=Figure({420,0,0});
+ // The figure used by every jump scare. Parked out of the world until it is needed.
+ Lunger=Figure({0,0,-5000});
 
  auto Lamp=[&](FVector Pos,FLinearColor Color,float Intensity,float Radius){
   auto A=GetWorld()->SpawnActor<AActor>();
@@ -358,7 +375,7 @@ void AShopPawn::BeginPlay(){
   const double X=-300.+i*800;
   Detail({X,-6330,180},{.08,.08,3.6},Steel,Drum);
   Detail({X,-6300,355},{.25,.6,.1},Gold);
-  Lamp({X,-6250,330},FLinearColor(1,.75,.45),1400,650);
+  StreetLights.Add(Lamp({X,-6250,330},FLinearColor(1,.75,.45),1400,650));
  }
  Box({4140,-6000,135},{.2,1.6,2.7},Rust);
  Detail({4128,-6000,280},{.04,2.2,.35},Blue);
@@ -406,7 +423,7 @@ void AShopPawn::Save(const FString& Slot){
 void AShopPawn::Load(const FString& Slot){
  auto S=Cast<UShopSave>(UGameplayStatics::LoadGameFromSlot(SlotPrefix+Slot,0));
  if(!S){Message=TEXT("Slot unavailable"); Notice=2;return;}
- State=S; Panel=Dial=0; Timer=0; DeathReason.Empty();
+ State=S; Panel=Dial=0; Timer=0; DeathReason.Empty(); DeathDelay=0;
  SetActorLocation(S->Position,false,nullptr,ETeleportType::TeleportPhysics);
  if(Stalker){Stalker->SetActorHiddenInGame(true);Stalker->SetActorLocation({420,0,0});}
 }
@@ -423,13 +440,57 @@ void AShopPawn::LoadSettings(){
  Sensitivity=FMath::Clamp(S->Sensitivity,.25f,2.f);InvertY=S->InvertY;CaptionScale=FMath::Clamp(S->CaptionScale,1.f,1.8f);
 }
 void AShopPawn::Die(const FString& Reason){
- DeathReason=Reason;Panel=5;
+ // It is in your face first. The death screen follows a moment later (Panel 10 holds the game still).
+ DeathReason=Reason;Panel=10;DeathDelay=.8f;
  if(Footsteps&&Footsteps->IsPlaying())Footsteps->Stop();
- Cue(TEXT("heartbeat_fast"),GetActorLocation(),.7f);
+ Scare();
+}
+void AShopPawn::Scare(){
+ if(!Lunger)return;
+ ScareTime=.9f;ScareFlash=1.f;++ScareCount;
+ Lunger->SetActorHiddenInGame(false);
+ if(auto S=Sounds.FindRef(TEXT("stinger_slam"));S&&Volume>0)UGameplayStatics::PlaySound2D(this,S,FMath::Min(1.f,Volume*1.5f));
+ Caption=TEXT("[BANG]");CaptionTime=1.2f;
+}
+void AShopPawn::TickScare(float Dt){
+ ScareFlash=FMath::Max(0.f,ScareFlash-Dt*1.6f);
+ if(DeathDelay>0){DeathDelay-=Dt;if(DeathDelay<=0&&Panel==10){Panel=5;Cue(TEXT("heartbeat_fast"),GetActorLocation(),.7f);}}
+ // The street lamps come back on. If the player is still on the street, it is standing right there.
+ if(StreetDark>0){
+  StreetDark-=Dt;
+  if(StreetDark<=0){
+   for(auto& L:StreetLights)if(L)L->SetVisibility(true);
+   StreetScareDone=true;
+   if(AreaOf(GetActorLocation())==1&&Panel==0)Scare();
+  }
+ }
+ if(!View)return;
+ const FVector Eye=View->GetComponentLocation();
+ const FVector Fwd=GetControlRotation().Vector().GetSafeNormal2D();
+ if(ScareTime>0&&Lunger){
+  const float Before=ScareTime;ScareTime-=Dt;
+  const float T=.9f-ScareTime;
+  // A 0.22 s rush from 2.6 m to 55 cm, then it holds in your face.
+  const float Dist=T<.22f?FMath::Lerp(260.f,55.f,T/.22f):55.f;
+  FVector P=Eye+Fwd*Dist;P.Z=Eye.Z-226.;
+  Lunger->SetActorLocationAndRotation(P,(-Fwd).Rotation());
+  if(ScareTime<=.2f&&!Lunger->IsHidden()){Lunger->SetActorHiddenInGame(true);Lunger->SetActorLocation({0,0,-5000});}
+  if(Before>0&&ScareTime<=0&&Panel==0)Cue(TEXT("heartbeat_fast"),Eye);
+ }
+ // Camera: head bob while walking, plus the jolt and FOV punch of a scare.
+ const float Jolt=Steady?0.f:FMath::Clamp((ScareTime-.3f)/.6f,0.f,1.f);
+ const float Stride=FMath::Clamp(GetVelocity().Size2D()/240.f,0.f,1.35f);
+ FVector Offset(0,0,Steady?0.f:-FMath::Abs(FMath::Sin(Phase))*Stride*2.2f);
+ FRotator Tilt(0,0,Steady?0.f:FMath::Sin(Phase*.5f)*Stride*.6f);
+ if(Jolt>0){Offset+=FMath::VRand()*4.f*Jolt;Tilt.Roll+=FMath::FRandRange(-3.f,3.f)*Jolt;}
+ View->SetRelativeLocationAndRotation(Offset,Tilt);
+ View->SetFieldOfView(90.f-18.f*Jolt);
 }
 void AShopPawn::Tick(float Dt){
  Super::Tick(Dt);
  auto C=Cast<APlayerController>(GetController()); if(!C||!State||!Door||!Light)return;
+ TickScare(Dt);
+ if(Panel==10)return; // dying: the scare plays, then the death screen
  auto Hit=[C](FKey K){return C->WasInputKeyJustPressed(K);};
  bool Use=Hit(EKeys::E)||Hit(EKeys::Gamepad_FaceButton_Bottom)||Hit(EKeys::Enter);
  bool Back=Hit(EKeys::Escape)||Hit(EKeys::Gamepad_FaceButton_Right);
@@ -478,6 +539,8 @@ void AShopPawn::Tick(float Dt){
   State=NewObject<UShopSave>(this);SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
   Panel=2;Dial=0;Timer=0;DeathReason.Empty();C->SetControlRotation(FRotator::ZeroRotator);
   ApparitionDone=TvDone=ChairDone=BreathDone=GlimpseDone=false;HallFlicker=TvTime=CardTime=0;PhoneRing=1.5f;
+  BedScareDone=StreetScareDone=LibScareDone=false;ScareTime=DeathDelay=BreathClock=StreetDark=0;
+  for(auto& L:StreetLights)if(L)L->SetVisibility(true);
   if(KitchenChair)KitchenChair->SetActorLocationAndRotation({1030,5720,25},FRotator::ZeroRotator);
  }
  else if(Hit(EKeys::C)||Alt)Load(TEXT("HSII_auto"));
@@ -565,6 +628,8 @@ void AShopPawn::Tick(float Dt){
  if(Zone!=3){
   if(Stalker&&!Stalker->IsHidden())Stalker->SetActorHiddenInGame(true);
   const FVector Me=GetActorLocation();
+  const FVector Gaze=C->GetControlRotation().Vector();
+  auto Facing=[&](FVector At){return FVector::DotProduct(Gaze.GetSafeNormal2D(),(At-Me).GetSafeNormal2D());};
   if(Zone==0){
    // The flat: the phone, the failing hall light, the figure at the door and the television.
    Prompt=State->Phone?TEXT("Go out through the front door at the end of the hall"):TEXT("Your phone is ringing on the desk");
@@ -599,8 +664,6 @@ void AShopPawn::Tick(float Dt){
    // The television switches itself on the first time you pass the living room after the call.
    if(State->Phone&&!TvDone&&Near(800,6050)){TvDone=true;TvTime=4.f;Cue(TEXT("static_burst"),FVector(660,6350,110));}
    if(TvLight){TvTime-=Dt;TvLight->SetIntensity(TvTime>0?(Steady?500.f:250.f+FMath::FRand()*700.f):0.f);}
-   const FVector View=C->GetControlRotation().Vector();
-   auto Facing=[&](FVector At){return FVector::DotProduct(View.GetSafeNormal2D(),(At-Me).GetSafeNormal2D());};
    // The kitchen chair is pulled out from the table the moment you turn your back on it.
    if(State->Phone&&!ChairDone&&KitchenChair&&Me.X>700&&Me.X<1200&&Me.Y>5400&&Me.Y<5890&&Facing(KitchenChair->GetActorLocation())<0.f){
     ChairDone=true;
@@ -619,7 +682,13 @@ void AShopPawn::Tick(float Dt){
    // Back in the bedroom after the call: breathing that is not yours, from just behind you.
    if(State->Phone&&ApparitionDone&&!BreathDone&&FVector::Dist2D(Me,FVector(-150,6000,0))<230){
     BreathDone=true;
-    Cue(TEXT("breathing"),Me-View.GetSafeNormal2D()*120+FVector(0,0,60));
+    BreathAt=Me-Gaze.GetSafeNormal2D()*120+FVector(0,0,60);BreathClock=8.f;
+    Cue(TEXT("breathing"),BreathAt);
+   }
+   // Turn round to face the breathing and it is right there.
+   if(BreathClock>0){
+    BreathClock-=Dt;
+    if(!BedScareDone&&Facing(BreathAt)>.8f){BedScareDone=true;BreathClock=0;Scare();}
    }
    if(Near(1340,6000)){
     if(State->Phone){Prompt=TEXT("E / A   Go out");if(Use){Go({-330,-6000,100},0,StreetArt,TEXT("THE STREET  /  forty-one doors"));return;}}
@@ -629,6 +698,12 @@ void AShopPawn::Tick(float Dt){
   else if(Zone==1){
    const int32 Doors=FMath::Clamp(int32((Me.X+550)/105.),0,41);
    Prompt=FString::Printf(TEXT("Count the doors.   %d / 41"),Doors);
+   // Halfway down the street every lamp goes out. When they come back, it is in front of you.
+   if(!StreetScareDone&&StreetDark<=0&&Me.X>1800){
+    StreetDark=1.5f;
+    for(auto& L:StreetLights)if(L)L->SetVisibility(false);
+    Cue(TEXT("door_close"),Me+Gaze*600);
+   }
    if(Near(1390,-5700)){Prompt=TEXT("E / A   Enter the school library");if(Use){Go({-450,12000,100},0,Cover,TEXT("THE SCHOOL LIBRARY"));return;}}
    else if(Near(4000,-6000)){
     if(State->Photo){Prompt=TEXT("E / A   Enter the corner shop");if(Use){Go({0,0,100},0,nullptr,nullptr);Message=TEXT("There is a corner shop forty-one doors from my flat.");Notice=4;return;}}
@@ -641,6 +716,10 @@ void AShopPawn::Tick(float Dt){
    // The lights go down once the photograph has been taken, and stay down on reload.
    const float Target=State->Photo?(Steady?700.f:90.f):1300.f;
    for(auto& L:LibraryLights)if(L&&L->Intensity!=Target)L->SetIntensity(Target);
+   // With the photograph taken and the lights down, turning toward the exit brings it out of the doorway.
+   if(State->Photo&&!LibScareDone&&Panel==0&&FVector::Dist2D(Me,FVector(-700,12000,0))<500&&Facing(FVector(-700,12000,0))>.9f){
+    LibScareDone=true;Scare();
+   }
    if(!State->Photo&&Near(-560,12260)){
     Prompt=TEXT("E / A   Pick up the photograph");
     if(Use){
@@ -726,6 +805,13 @@ void AShopHUD::DrawHUD(){
  auto P=Cast<AShopPawn>(GetOwningPawn());if(!P||!P->State||!Canvas)return;
  const float W=Canvas->SizeX,H=Canvas->SizeY,S=FMath::Min(W/1280.f,H/720.f);
  const FLinearColor Paper(.93f,.84f,.68f),Accent(.94f,.19f,.095f);
+ // Scare flash: white for an instant, then a red wash that fades. Dimmed with Steady lights.
+ auto Flash=[&]{
+  const float A=P->ScareFlash,Calm=P->Steady?.35f:1.f;
+  if(A>.8f)DrawRect(FLinearColor(1,1,1,(A-.8f)*3.5f*Calm),0,0,W,H);
+  else if(A>0)DrawRect(FLinearColor(.55f,0,0,A*.6f*Calm),0,0,W,H);
+ };
+ if(P->Panel==10){Flash();return;}
  if(P->Panel==1){
   DrawRect(FLinearColor::Black,0,0,W,H);
   if(P->Cover){
@@ -821,4 +907,7 @@ void AShopHUD::DrawHUD(){
  DrawRect(FLinearColor(.005f,.009f,.012f,.88f),W*.045f,Y,W*.91f,H-Y-20*S);
  DrawRect(Accent,W*.045f,Y,3*S,H-Y-20*S);
  DrawText(T,FLinearColor(.93f,.85f,.7f),W*.07f,Y+17*S,GEngine->GetMediumFont(),1.32f*S);
+ // A small aiming dot for first-person interaction.
+ if(!P->Panel&&P->CardTime<=0)DrawRect(FLinearColor(.93f,.85f,.7f,.55f),W*.5f-2*S,H*.5f-2*S,4*S,4*S);
+ Flash();
 }

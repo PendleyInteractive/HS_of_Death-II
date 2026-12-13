@@ -71,10 +71,21 @@ public:
  UPROPERTY() TObjectPtr<class UInputMappingContext> Controls;
  bool ControlsAdded=false;
  void BuildControls();
+ // First-person view: the camera at eye height, with head bob.
+ UPROPERTY() TObjectPtr<class UCameraComponent> View;
+ // Jump scares: a figure rushes the camera with a stinger, a jolt and a flash.
+ UPROPERTY() TObjectPtr<AActor> Lunger;
+ UPROPERTY() TArray<TObjectPtr<class UPointLightComponent>> StreetLights;
+ float ScareTime=0, ScareFlash=0, DeathDelay=0, BreathClock=0, StreetDark=0;
+ int32 ScareCount=0;
+ bool BedScareDone=false, StreetScareDone=false, LibScareDone=false;
+ FVector BreathAt=FVector::ZeroVector;
+ void Scare();
+ void TickScare(float Dt);
  // 0 home, 1 street, 2 school library, 3 corner shop. Derived from position so saves and warps stay consistent.
  static int32 AreaOf(const FVector& P){return P.Y>10000.?2:P.Y>4000.?0:P.Y<-4000.?1:3;}
  FString Prompt,Message,Typed,SlotPrefix,DeathReason;
- // 0 play, 1 menu, 2 opening, 3 settings, 4 keeper, 5 death, 6 ending, 7 evidence, 8 pause, 9 inspect
+ // 0 play, 1 menu, 2 opening, 3 settings, 4 keeper, 5 death, 6 ending, 7 evidence, 8 pause, 9 inspect, 10 dying (scare before the death screen)
  int32 Panel=1, Dial=0, Row=0, Choice=0, SettingsReturn=1;
  float Timer=0,Notice=0,StalkerCue=0;
  bool Steady=false;

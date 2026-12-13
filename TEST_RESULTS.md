@@ -103,6 +103,26 @@ Reviewed packaged screenshots:
 
 Limits: synthetic input. The kitchen chair's new position was checked by coordinates, not seen in a capture. No profiling since these changes.
 
+## First person and jump scares on 2026-12-13 (Claude Code)
+
+| Check | Result and evidence |
+|---|---|
+| Run_Tests.bat | Exit 0. Checkpoint, Progression and Route succeed. Route takes 81.8 s in PIE. Evidence/RunTests11.txt and Evidence/Automation5.json |
+| Packaged CornerShopV2 | C++-only restage (Package20). The route succeeded in RenderedV6 in 80.9 s. |
+
+The camera is now first person: eye height about 160 cm, head bob, a phone torch with a phone prop, and a centre dot. The player's placeholder body is hidden from the player's own view.
+
+Jump-scare system: a figure rushes from 2.6 m to 55 cm in 0.22 s and holds. It plays a 2D stinger, a camera jolt, an FOV punch and a white-then-red flash. With Steady on, the jolt is off and the flash is dimmed.
+
+The route checks four placements: turning to the breathing in the bedroom, the street lamps cutting out at X>1800, the library exit after the photograph, and death (the scare, then the death screen 0.8 s later).
+
+Reviewed packaged screenshots:
+- First-person hallway with the phone torch (ScreenShot00219).
+- Bedroom scare (00224).
+- Street scare (00227).
+- Library scare (00230).
+
+Not verified: the death scare itself was not captured. Only the death screen afterwards was. Audio was disabled in the automated runs (-nosound), so the stinger was not heard.
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.

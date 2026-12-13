@@ -16,7 +16,7 @@ class FShopRoute final : public IAutomationLatentCommand {
  FAutomationTestBase* Test;
  double Deadline=FPlatformTime::Seconds()+160;
  float Next=0;
- int32 Step=0, Route=0;
+ int32 Step=0, Route=0, Base=0;
  double StartX=0;
  const bool Capture=FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"));
  FKey Held;
@@ -67,10 +67,15 @@ public:
    case 75: Check(P->ChairDone&&P->KitchenChair->GetActorLocation().Y>5780,TEXT("Chair moved behind your back"));PC->SetControlRotation(FRotator(-12,63,0));Next+=0.3f;Step=76;return false;
    case 76: if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=77;return false;
    case 77: At(-150,6000);PC->SetControlRotation(FRotator(-5,85,0));Next+=0.3f;Step=82;return false;
-   case 82: Check(P->BreathDone,TEXT("Breathing in the bedroom"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=78;return false;
+   case 82: Check(P->BreathDone,TEXT("Breathing in the bedroom"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Base=P->ScareCount;Next+=0.3f;Step=83;return false;
+   // Jump scares: turn round to the breathing, the street lamps cutting out, the library exit.
+   case 83: PC->SetControlRotation(FRotator(-5,265,0));Next+=0.15f;Step=84;return false;
+   case 84: Check(P->ScareCount>Base&&P->BedScareDone,TEXT("Scare behind you in the bedroom"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=1.0f;Step=78;return false;
    case 78: At(1250,6000);Tap(EKeys::E);Step=55;return false;
    case 55: Check(AShopPawn::AreaOf(P->GetActorLocation())==1&&P->CardTime>0,TEXT("Street with card"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=3.8f;Step=56;return false;
-   case 56: Check(P->CardTime<=0,TEXT("Street card faded"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=79;return false;
+   case 56: Check(P->CardTime<=0,TEXT("Street card faded"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=85;return false;
+   case 85: Base=P->ScareCount;At(2000,-6000);PC->SetControlRotation(FRotator::ZeroRotator);Next+=1.65f;Step=86;return false;
+   case 86: Check(P->ScareCount>Base&&P->StreetScareDone,TEXT("Street lamps out, then the scare"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=1.0f;Step=79;return false;
    case 79: At(3950,-6000);Tap(EKeys::E);Step=57;return false;
    case 57: Check(AShopPawn::AreaOf(P->GetActorLocation())==1,TEXT("Shop locked before photograph"));At(1390,-5760);Tap(EKeys::E);break;
    case 58: Check(AShopPawn::AreaOf(P->GetActorLocation())==2,TEXT("School library"));Next+=3.8f;Step=80;return false;
@@ -78,7 +83,9 @@ public:
    case 81: At(-560,12200);Tap(EKeys::E);Step=59;return false;
    case 59: Check(P->State->Photo&&P->Panel==9&&P->Inspecting==1,TEXT("Photograph inspected"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=60;return false;
    case 60: Tap(EKeys::E);break;
-   case 61: Check(P->Panel==0,TEXT("Photograph put away"));At(-600,12000);Tap(EKeys::E);break;
+   case 61: Check(P->Panel==0,TEXT("Photograph put away"));Base=P->ScareCount;At(-400,12000);PC->SetControlRotation(FRotator(0,180,0));Next+=0.15f;Step=87;return false;
+   case 87: Check(P->ScareCount>Base&&P->LibScareDone,TEXT("Scare at the library exit"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=1.0f;Step=88;return false;
+   case 88: At(-600,12000);Tap(EKeys::E);Step=62;return false;
    case 62: Check(AShopPawn::AreaOf(P->GetActorLocation())==1,TEXT("Back on the street"));At(3950,-6000);Tap(EKeys::E);break;
    case 63: Check(AShopPawn::AreaOf(P->GetActorLocation())==3,TEXT("Into the corner shop"));Step=5;return false;
    case 5: {FHitResult Hit;World->LineTraceSingleByChannel(Hit,FVector(260,0,100),FVector(530,0,100),ECC_Visibility);Check(Hit.GetActor()==P->Door,TEXT("Locked door collision"));} At(100,-320);Tap(EKeys::E);break;
