@@ -13,9 +13,12 @@ public:
  UPROPERTY(BlueprintReadOnly) int32 Stage=0;
  UPROPERTY(BlueprintReadOnly) int32 Trust=0;
  UPROPERTY() int32 Chimes=0;
- UPROPERTY() FVector Position=FVector(0,0,100);
+ // New games start in the player's bedroom (home area, y around 6000).
+ UPROPERTY() FVector Position=FVector(-250,6000,100);
  UPROPERTY() bool Receipt=false;
  UPROPERTY() bool Asked=false;
+ UPROPERTY() bool Phone=false;
+ UPROPERTY() bool Photo=false;
 };
 // Player options persist separately from story checkpoints.
 UCLASS()
@@ -43,6 +46,22 @@ public:
  UPROPERTY() TObjectPtr<AActor> Stalker;
  UPROPERTY() TObjectPtr<AActor> ReceiptProp;
  UPROPERTY() TObjectPtr<class UTexture2D> Cover;
+ // Original background art, used for location cards, the photograph and the ending.
+ UPROPERTY() TObjectPtr<class UTexture2D> HomeArt;
+ UPROPERTY() TObjectPtr<class UTexture2D> StreetArt;
+ UPROPERTY() TObjectPtr<class UTexture2D> KitchenArt;
+ UPROPERTY() TObjectPtr<class UTexture2D> FlatArt;
+ UPROPERTY() TObjectPtr<class UTexture2D> CardTex;
+ UPROPERTY() TObjectPtr<AActor> Apparition;
+ UPROPERTY() TObjectPtr<class UPointLightComponent> HallLight;
+ UPROPERTY() TObjectPtr<class UPointLightComponent> TvLight;
+ UPROPERTY() TArray<TObjectPtr<class UPointLightComponent>> LibraryLights;
+ FString CardTitle;
+ float CardTime=0, PhoneRing=0, HallFlicker=0, TvTime=0;
+ int32 Inspecting=0; // 0 receipt, 1 photograph
+ bool ApparitionDone=false, TvDone=false;
+ // 0 home, 1 street, 2 school library, 3 corner shop. Derived from position so saves and warps stay consistent.
+ static int32 AreaOf(const FVector& P){return P.Y>10000.?2:P.Y>4000.?0:P.Y<-4000.?1:3;}
  FString Prompt,Message,Typed,SlotPrefix,DeathReason;
  // 0 play, 1 menu, 2 opening, 3 settings, 4 keeper, 5 death, 6 ending, 7 evidence, 8 pause, 9 inspect
  int32 Panel=1, Dial=0, Row=0, Choice=0, SettingsReturn=1;

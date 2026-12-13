@@ -58,6 +58,28 @@ Reviewed screenshots: dialogue menu (RenderedV2/ScreenShot00006), death screen "
 
 Limits: synthetic input, as before. Settings persistence across a full restart was not separately tested. The route saves the settings slot and then deletes it. The 1.5 s emergence delay was added after a capture showed the hide-branch pursuer reaching a player standing at the dial in under a second. Not yet profiled at 1080p, 1440p or 4K.
 
+## Flat, street, school library and background art on 2026-12-13 (Claude Code)
+
+| Check | Result and evidence |
+|---|---|
+| Material fix | M_Shop and the new M_Picture lacked the instanced-static-mesh usage flag. Earlier cooked builds drew every instanced prop with the default material. Unreal/material_usage.py set the flag (Evidence/MaterialUsage.log). The warning is gone, and RenderedV3/ScreenShot00037 shows coloured pipes and fixtures. |
+| Run_Tests.bat | Exit 0. Blueprints have 0 errors. Project content validation passes (the only error is the known VRM4U sample). Checkpoint, Progression and Route all succeed. Route takes 46.6 s in PIE. Evidence/RunTests7.txt and Evidence/Automation3.json |
+| Packaged CornerShopV2 | Full re-cook (Evidence/Package11.txt), then C++-only restages (Package12 and 13). The route succeeded in RenderedV3, V3b and V3c. |
+
+The route now also checks the following: start in the bedroom, answer the phone, the apparition appears at the front door after the hall light fails and vanishes when the torch finds it, the front door leads to the street with its art card, the corner shop is locked before the photograph, the school gate leads to the library, the photograph is inspected, and the player returns to the street and enters the shop.
+
+Reviewed screenshots:
+- Bedroom with the hallway beyond (V3c/ScreenShot00066).
+- Red eyes of the apparition at the end of the dark hall (V3c/ScreenShot00067).
+- Sepia street card "THE STREET / forty-one doors" (V3/ScreenShot00034).
+- Photograph inspection showing the sepia kitchen (V3/ScreenShot00035).
+- Ending over the night apartment (V3/ScreenShot00038).
+- Shop interior with the material fix (V3b/ScreenShot00053).
+
+A capture showed the library card persisting into the shop. That was fixed, and V3b/ScreenShot00053 confirms it.
+
+Not verified: the street and library 3D geometry is hidden behind the arrival cards in every capture. Profiling has not been repeated since these areas were added.
+
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.

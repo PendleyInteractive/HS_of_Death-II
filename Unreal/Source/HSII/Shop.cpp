@@ -43,6 +43,13 @@ void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
  else if(Name==TEXT("door_open_creaky"))Caption=TEXT("[The door creaks open]");
  else if(Name==TEXT("heartbeat_fast"))Caption=TEXT("[Heartbeat quickens]");
  else if(Name==TEXT("clock_chime"))Caption=TEXT("[Chime]");
+ else if(Name==TEXT("cellphone_ring"))Caption=TEXT("[Phone ringing]");
+ else if(Name==TEXT("static_burst"))Caption=TEXT("[Television static]");
+ else if(Name==TEXT("door_close"))Caption=TEXT("[A door slams somewhere in the flat]");
+ else if(Name==TEXT("chair_squeaky"))Caption=TEXT("[A chair scrapes]");
+ else if(Name==TEXT("breathing"))Caption=TEXT("[Breathing, not yours]");
+ else if(Name==TEXT("stinger_slam"))Caption=TEXT("[Bang]");
+ else if(Name==TEXT("whisper_found"))Caption=TEXT("[Whisper: found you]");
  else Caption=TEXT("[Click]");
  CaptionTime=1.5f;
  if(auto Sound=Sounds.Find(Name); Sound && Volume>0)
@@ -55,7 +62,8 @@ void AShopPawn::BeginPlay(){
  Spatial->Attenuation.bAttenuate=true;
  Spatial->Attenuation.AttenuationShapeExtents=FVector(200,0,0);
  Spatial->Attenuation.FalloffDistance=1500;
- for(const TCHAR* Key:{TEXT("footsteps_normal"),TEXT("clock_chime"),TEXT("knock_three"),TEXT("door_open_creaky"),TEXT("heartbeat_fast"),TEXT("whisper_behind"),TEXT("clock_tick_tock_01")}){
+ for(const TCHAR* Key:{TEXT("footsteps_normal"),TEXT("clock_chime"),TEXT("knock_three"),TEXT("door_open_creaky"),TEXT("heartbeat_fast"),TEXT("whisper_behind"),TEXT("clock_tick_tock_01"),
+  TEXT("cellphone_ring"),TEXT("static_burst"),TEXT("door_close"),TEXT("chair_squeaky"),TEXT("breathing"),TEXT("stinger_slam"),TEXT("whisper_found")}){
   const FString Path=FString(TEXT("/Game/Archive/game/audio/sfx/"))+Key;
   if(FPackageName::DoesPackageExist(Path)){
    if(auto Sound=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Key))) Sounds.Add(FName(Key),Sound);
@@ -68,6 +76,11 @@ void AShopPawn::BeginPlay(){
  Footsteps->RegisterComponent();
  Footsteps->SetSound(Sounds.FindRef(TEXT("footsteps_normal")));
  Cover=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Archive/game/images/bg/LibraryStudyArea_Night1.LibraryStudyArea_Night1"));
+ auto Art=[](const TCHAR* Name){return LoadObject<UTexture2D>(nullptr,*FString::Printf(TEXT("/Game/Archive/game/images/bg/%s.%s"),Name,Name));};
+ HomeArt=Art(TEXT("PlayerHomeM_Morning3"));
+ StreetArt=Art(TEXT("2colorSepia_Residentialarea_Morning"));
+ KitchenArt=Art(TEXT("2colorSepia_KitchenMessy_Morning2"));
+ FlatArt=Art(TEXT("Apartment2Inside_Night"));
  State=NewObject<UShopSave>(this);
  SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
  auto Cube=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
@@ -203,14 +216,14 @@ void AShopPawn::BeginPlay(){
  // Optional evidence: a receipt on the floor by the left shelves.
  ReceiptProp=Box({-250,-560,2},{.16,.1,.01},Ivory,nullptr,false);
  Detail({-250,-560,3},{.12,.012,.005},Ink);
- // The presence that follows the player through the machine room. Hidden until the escape.
- {
-  Stalker=GetWorld()->SpawnActor<AActor>();
-  auto Root=NewObject<USceneComponent>(Stalker);
-  Stalker->SetRootComponent(Root);
+ // A tall faceless figure with two red eyes. Used for the shop pursuer and the apparition at home.
+ auto Figure=[&](FVector Where){
+  auto F=GetWorld()->SpawnActor<AActor>();
+  auto Root=NewObject<USceneComponent>(F);
+  F->SetRootComponent(Root);
   Root->RegisterComponent();
   auto Limb=[&](FVector Pos,FVector Size,UMaterialInterface* Mat,UStaticMesh* Shape){
-   auto M=NewObject<UStaticMeshComponent>(Stalker);
+   auto M=NewObject<UStaticMeshComponent>(F);
    M->SetupAttachment(Root);
    M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
    M->SetCastShadow(false);
@@ -223,9 +236,126 @@ void AShopPawn::BeginPlay(){
    Limb({0,s*30.,120},{.12,.12,1.5},Ink,Drum);
    Limb({18,s*7.,226},{.05,.05,.05},Red,Ball);
   }
-  Stalker->SetActorLocation({420,0,0});
-  Stalker->SetActorHiddenInGame(true);
+  F->SetActorLocation(Where);
+  F->SetActorHiddenInGame(true);
+  return F;
+ };
+ // The presence that follows the player through the machine room. Hidden until the escape.
+ Stalker=Figure({420,0,0});
+
+ auto Lamp=[&](FVector Pos,FLinearColor Color,float Intensity,float Radius){
+  auto A=GetWorld()->SpawnActor<AActor>();
+  auto L=NewObject<UPointLightComponent>(A); A->SetRootComponent(L);
+  L->SetWorldLocation(Pos);L->SetLightColor(Color);L->SetIntensity(Intensity);L->SetAttenuationRadius(Radius);
+  L->SetCastShadows(false);L->RegisterComponent();
+  return L;
+ };
+ // Axis-aligned wall from its centre and footprint (x length, y length), 300 high.
+ auto WallAt=[&](double X,double Y,double LX,double LY,UMaterialInterface* Mat){Box({X,Y,150},{LX/100.,LY/100.,3},Mat);};
+ auto PictureBase=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Shop/M_Picture.M_Picture"));
+ auto Picture=[&](UTexture2D* Tex,float Dim)->UMaterialInterface*{
+  if(!PictureBase||!Tex)return Ivory;
+  auto Mat=UMaterialInstanceDynamic::Create(PictureBase,this);
+  Mat->SetTextureParameterValue(TEXT("Art"),Tex);Mat->SetScalarParameterValue(TEXT("Dim"),Dim);
+  return Mat;
+ };
+ auto Plaster=Paint({.42,.4,.36}),Carpet=Paint({.1,.12,.16},.9f),Tile=Paint({.36,.37,.36},.3f);
+ auto Sheet=Paint({.12,.3,.18}),Purple=Paint({.16,.07,.12}),Screen=Paint({.05,.1,.16},.2f,.8f);
+ auto Moon=Paint({.02,.05,.12},.3f,.35f),Asphalt=Paint({.05,.05,.055},.8f),Brick=Paint({.2,.09,.06});
+
+ // HOME: bedroom, hallway, kitchen and living room around y=6000. Front door at the east end of the hall.
+ Box({500,6000,-10},{20,14,.2},Carpet);
+ Box({500,6000,310},{20,14,.2},Plaster);
+ WallAt(-100,6300,600,20,Plaster);WallAt(-100,5700,600,20,Plaster);WallAt(-400,6000,20,600,Plaster);
+ WallAt(200,5800,20,200,Plaster);WallAt(200,6200,20,200,Plaster);
+ WallAt(525,5900,650,20,Plaster);WallAt(1225,5900,350,20,Plaster);
+ WallAt(450,6100,500,20,Plaster);WallAt(1150,6100,500,20,Plaster);
+ Box({1410,6000,135},{.2,2,2.7},Wood);
+ WallAt(950,5400,500,20,Plaster);WallAt(700,5650,20,500,Plaster);WallAt(1200,5650,20,500,Plaster);
+ WallAt(900,6600,600,20,Plaster);WallAt(600,6350,20,500,Plaster);WallAt(1200,6350,20,500,Plaster);
+ Box({950,5650,-9},{5,5,.2},Tile);
+ // Bedroom
+ Box({-300,6190,25},{2,1.3,.5},Sheet);
+ Detail({-380,6190,58},{.35,1.1,.15},Ivory);
+ Box({100,5760,37},{1.4,.55,.75},Wood);
+ Detail({100,5730,100},{.6,.04,.38},Screen);
+ Detail({60,5790,77},{.08,.16,.02},Ice);
+ Box({-375,5830,100},{.4,1.2,2},Wood);
+ for(int k=0;k<4;++k)for(int b=0;b<6;++b)Detail({-350,5780.+b*20,30.+k*45},{.25,.12,.3},b%2?Rust:Ivory);
+ Detail({-100,6288,170},{1.6,.04,1.1},Moon);
+ Detail({-160,5712,170},{1.1,.02,.62},Picture(HomeArt,.25f));
+ // Hallway print of the street, and a coat rack by the door
+ Detail({700,5912,170},{1.2,.02,.68},Picture(StreetArt,.3f));
+ Detail({1360,5930,120},{.1,.1,2.4},Wood,Drum);
+ // Kitchen
+ Box({950,5440,45},{4.6,.45,.9},Steel);
+ Box({1150,5460,95},{.7,.7,1.9},Ivory);
+ Box({920,5650,38},{1.2,.8,.76},Wood);
+ Box({1030,5720,25},{.45,.45,.5},Wood);
+ // Living room
+ Box({900,6510,35},{2.2,.8,.7},Purple);
+ Box({640,6350,40},{.4,1.6,.8},Wood);
+ Detail({660,6350,110},{.04,1.1,.62},Screen);
+ Box({900,6350,20},{1,.6,.4},Wood);
+ HallLight=Lamp({800,6000,280},FLinearColor(1,.78,.5),900,700);
+ Lamp({-100,6000,280},FLinearColor(1,.7,.45),500,600);
+ Lamp({950,5650,280},FLinearColor(.8,.95,1),700,550);
+ TvLight=Lamp({700,6350,110},FLinearColor(.4,.6,1),0,500);
+ Apparition=Figure({1300,6055,0});
+ Apparition->SetActorRotation(FRotator(0,180,0)); // faces back down the hall, toward the bedroom
+
+ // STREET: forty-one doors between the flat and the corner shop, around y=-6000.
+ Box({1750,-6000,-10},{50,9,.2},Asphalt);
+ Detail({1750,-5640,1},{50,.7,.02},Steel);Detail({1750,-6360,1},{50,.7,.02},Steel);
+ for(int i=0;i<23;++i)Detail({-500.+i*200,-6000,1},{.9,.06,.01},Ivory);
+ WallAt(1750,-5560,4800,20,Brick);WallAt(1750,-6440,4800,20,Brick);
+ WallAt(-650,-6000,20,880,Brick);WallAt(4150,-6000,20,880,Brick);
+ int DoorNo=0;
+ for(int i=0;i<22;++i)for(int s:{-1,1}){
+  const double X=-500.+i*210;
+  if(s>0&&i==9)continue; // the school gate replaces one house
+  if(++DoorNo>41)continue;
+  Detail({X,-6000+s*400.,150},{1.9,.3,3},(i+s)%3==0?Wall:(i+s)%3==1?Brick:Plaster);
+  Detail({X-40,-6000+s*383.,100},{.5,.05,2},Rust);
+  Detail({X+45,-6000+s*383.,190},{.5,.04,.5},(i*7+s)%4==0?Gold:Ink);
  }
+ Detail({1390,-5600,200},{2.2,.4,4},Ivory);
+ Detail({1390,-5618,330},{1.4,.04,.3},Blue);
+ Detail({1390,-5618,110},{1,.04,2.1},Steel);
+ for(int i=0;i<6;++i){
+  const double X=-300.+i*800;
+  Detail({X,-6330,180},{.08,.08,3.6},Steel,Drum);
+  Detail({X,-6300,355},{.25,.6,.1},Gold);
+  Lamp({X,-6250,330},FLinearColor(1,.75,.45),1400,650);
+ }
+ Box({4140,-6000,135},{.2,1.6,2.7},Rust);
+ Detail({4128,-6000,280},{.04,2.2,.35},Blue);
+
+ // SCHOOL LIBRARY: shelves, study tables and the folding chair by the door, around y=12000.
+ Box({0,12000,-10},{14,9,.2},Wood);
+ Box({0,12000,330},{14,9,.2},Plaster);
+ WallAt(0,12450,1400,20,Wall);WallAt(0,11550,1400,20,Wall);WallAt(700,12000,20,900,Wall);
+ WallAt(-700,11700,20,300,Wall);WallAt(-700,12300,20,300,Wall);
+ Box({-712,12000,135},{.2,3,2.7},Wood);
+ for(int r=0;r<3;++r){
+  const double X=-150.+r*280;
+  Box({X,12200,110},{.4,3,2.2},Wood);
+  for(int k=0;k<5;++k)for(int b=0;b<14;++b){
+   if((r*5+k*3+b)%7==0)continue;
+   Detail({X,12060.+b*20,22.+k*44},{.3,.13,.32},b%3==0?Blue:b%3==1?Rust:Ivory);
+  }
+ }
+ for(int t=0;t<2;++t){
+  Box({-250.+t*500,11750,38},{1.6,.9,.76},Wood);
+  for(int c:{-1,1})Box({-250.+t*500+c*45,11680,25},{.45,.45,.5},Blue);
+ }
+ // The folding chair by the door, with a photograph on the seat.
+ Box({-560,12260,25},{.45,.45,.06},Steel);
+ for(int lx:{-1,1})for(int ly:{-1,1})Detail({-560.+lx*18,12260.+ly*18,12},{.03,.03,.24},Steel,Drum);
+ Detail({-560,12290,60},{.45,.04,.7},Steel);
+ Detail({-560,12260,29},{.18,.12,.01},Picture(KitchenArt,.4f));
+ LibraryLights.Add(Lamp({-300,12000,300},FLinearColor(.75,.85,1),1300,800));
+ LibraryLights.Add(Lamp({350,12000,300},FLinearColor(.75,.85,1),1300,800));
  for(int i=0;i<2;i++){
  auto A=GetWorld()->SpawnActor<AActor>();
  auto L=NewObject<UPointLightComponent>(A); A->SetRootComponent(L);
@@ -309,7 +439,11 @@ void AShopPawn::Tick(float Dt){
  const double DoorHeight=(State->Stage==2||State->Stage==3)?650.:135.;
  if(Door->GetActorLocation().Z!=DoorHeight)Door->SetActorLocation({400,0,DoorHeight});
  if(Panel==1){
- if(Use){State=NewObject<UShopSave>(this);SetActorLocation(State->Position);Panel=2;Dial=0;Timer=0;DeathReason.Empty();C->SetControlRotation(FRotator::ZeroRotator);}
+ if(Use){
+  State=NewObject<UShopSave>(this);SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
+  Panel=2;Dial=0;Timer=0;DeathReason.Empty();C->SetControlRotation(FRotator::ZeroRotator);
+  ApparitionDone=TvDone=false;HallFlicker=TvTime=CardTime=0;PhoneRing=1.5f;
+ }
  else if(Hit(EKeys::C)||Alt)Load(TEXT("HSII_auto"));
  else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top)){Panel=3;Row=0;SettingsReturn=1;}
  return;}
@@ -371,12 +505,6 @@ void AShopPawn::Tick(float Dt){
  }
  return;}
  if(Back){Panel=8;return;}
- NextNoise-=Dt;
- if(NextNoise<=0){
-  const bool Close=State->Stage==3||FMath::RandBool();
-  Cue(Close?TEXT("whisper_behind"):TEXT("knock_three"),Close?GetActorLocation()-GetActorForwardVector()*230:FVector(400,0,140));
-  NextNoise=FMath::FRandRange(16.f,34.f);
- }
  if(Hit(EKeys::I)||Hit(EKeys::Gamepad_Special_Left)){Panel=7;return;}
  if(Hit(EKeys::F5)&&State->Stage!=3)Save(TEXT("HSII_manual"));
  if(Hit(EKeys::F9)){Load(TEXT("HSII_manual"));return;}
@@ -386,13 +514,97 @@ void AShopPawn::Tick(float Dt){
  AddMovementInput(GetActorForwardVector(),C->IsInputKeyDown(EKeys::W)-C->IsInputKeyDown(EKeys::S)+Axis(EKeys::Gamepad_LeftY));
  AddMovementInput(GetActorRightVector(),C->IsInputKeyDown(EKeys::D)-C->IsInputKeyDown(EKeys::A)+Axis(EKeys::Gamepad_LeftX));
  auto Near=[this](double X,double Y){return FVector::Dist2D(GetActorLocation(),FVector(X,Y,0))<190;};
+ CardTime-=Dt;
+ const int32 Zone=AreaOf(GetActorLocation());
+ auto Go=[&](FVector To,float Yaw,UTexture2D* Card,const TCHAR* Title){
+  SetActorLocation(To,false,nullptr,ETeleportType::TeleportPhysics);
+  C->SetControlRotation(FRotator(0,Yaw,0));
+  Cue(TEXT("door_open_creaky"),To,1.1f);
+  CardTex=Card;CardTitle=Title?Title:TEXT("");CardTime=Card?3.5f:0.f;
+  if(State->Stage!=3)Save(TEXT("HSII_auto"));
+ };
+ if(Zone!=3){
+  if(Stalker&&!Stalker->IsHidden())Stalker->SetActorHiddenInGame(true);
+  const FVector Me=GetActorLocation();
+  if(Zone==0){
+   // The flat: the phone, the failing hall light, the figure at the door and the television.
+   Prompt=State->Phone?TEXT("Go out through the front door at the end of the hall"):TEXT("Your phone is ringing on the desk");
+   if(!State->Phone){
+    PhoneRing-=Dt;
+    if(PhoneRing<=0){Cue(TEXT("cellphone_ring"),FVector(60,5790,80));PhoneRing=3.f;}
+    if(Near(60,5800)){
+     Prompt=TEXT("E / A   Answer the phone");
+     if(Use){
+      State->Phone=true;HallFlicker=2.5f;
+      Message=TEXT("4:06. Four rings, then a voice you almost know: \"The school library. The chair by the door.\" The line goes dead.");Notice=7;
+      Cue(TEXT("door_close"),FVector(1300,6000,150));
+      Save(TEXT("HSII_auto"));
+     }
+    }
+   }
+   if(HallLight){
+    if(HallFlicker>0){HallFlicker-=Dt;HallLight->SetIntensity(Steady?300.f:(FMath::Frac(HallFlicker*7.3f)>.5f?900.f:0.f));if(HallFlicker<=0)HallLight->SetIntensity(State->Phone?120.f:900.f);}
+    else if(!State->Phone&&HallLight->Intensity!=900.f)HallLight->SetIntensity(900);
+    else if(State->Phone&&HallLight->Intensity!=120.f)HallLight->SetIntensity(120);
+   }
+   // Apparition: stands by the front door after the call and is gone when lit or approached.
+   if(Apparition){
+    const bool Show=State->Phone&&!ApparitionDone&&HallFlicker<=0;
+    if(Apparition->IsHidden()==Show)Apparition->SetActorHiddenInGame(!Show);
+    if(Show){
+     const FVector To=Apparition->GetActorLocation()+FVector(0,0,150)-Me;
+     const bool Lit=Torch->IsVisible()&&FVector::DotProduct(C->GetControlRotation().Vector(),To.GetSafeNormal())>.96f&&To.Size()<1300;
+     if(Lit||To.Size2D()<450){ApparitionDone=true;Apparition->SetActorHiddenInGame(true);Cue(TEXT("stinger_slam"),Apparition->GetActorLocation()+FVector(0,0,150));}
+    }
+   }
+   // The television switches itself on the first time you pass the living room after the call.
+   if(State->Phone&&!TvDone&&Near(800,6050)){TvDone=true;TvTime=4.f;Cue(TEXT("static_burst"),FVector(660,6350,110));}
+   if(TvLight){TvTime-=Dt;TvLight->SetIntensity(TvTime>0?(Steady?500.f:250.f+FMath::FRand()*700.f):0.f);}
+   if(Near(1340,6000)){
+    if(State->Phone){Prompt=TEXT("E / A   Go out");if(Use){Go({-330,-6000,100},0,StreetArt,TEXT("THE STREET  /  forty-one doors"));return;}}
+    else Prompt=TEXT("Not yet. The phone is still ringing.");
+   }
+  }
+  else if(Zone==1){
+   const int32 Doors=FMath::Clamp(int32((Me.X+550)/105.),0,41);
+   Prompt=FString::Printf(TEXT("Count the doors.   %d / 41"),Doors);
+   if(Near(1390,-5700)){Prompt=TEXT("E / A   Enter the school library");if(Use){Go({-450,12000,100},0,Cover,TEXT("THE SCHOOL LIBRARY"));return;}}
+   else if(Near(4000,-6000)){
+    if(State->Photo){Prompt=TEXT("E / A   Enter the corner shop");if(Use){Go({0,0,100},0,nullptr,nullptr);Message=TEXT("There is a corner shop forty-one doors from my flat.");Notice=4;return;}}
+    else{Prompt=TEXT("The corner shop is locked. Something is waiting at the school first.");if(Use){Message=TEXT("The door won't give. Through the glass, a blue card on the counter.");Notice=3;}}
+   }
+   else if(Near(-560,-6000)){Prompt=TEXT("E / A   Go home");if(Use){Go({1100,6000,100},180,nullptr,nullptr);return;}}
+  }
+  else{
+   Prompt=State->Photo?TEXT("Leave by the door you came in"):TEXT("The chair by the door");
+   // The lights go down once the photograph has been taken, and stay down on reload.
+   const float Target=State->Photo?(Steady?700.f:90.f):1300.f;
+   for(auto& L:LibraryLights)if(L&&L->Intensity!=Target)L->SetIntensity(Target);
+   if(!State->Photo&&Near(-560,12260)){
+    Prompt=TEXT("E / A   Pick up the photograph");
+    if(Use){
+     State->Photo=true;Inspecting=1;Panel=9;
+     Cue(TEXT("chair_squeaky"),FVector(300,12300,60));
+     Save(TEXT("HSII_auto"));return;
+    }
+   }
+   if(Near(-660,12000)){Prompt=TEXT("E / A   Back to the street");if(Use){Go({1390,-5950,100},-90,nullptr,nullptr);return;}}
+  }
+  return;
+ }
+ NextNoise-=Dt;
+ if(NextNoise<=0){
+  const bool Close=State->Stage==3||FMath::RandBool();
+  Cue(Close?TEXT("whisper_behind"):TEXT("knock_three"),Close?GetActorLocation()-GetActorForwardVector()*230:FVector(400,0,140));
+  NextNoise=FMath::FRandRange(16.f,34.f);
+ }
  Prompt=TEXT("Look left for the blue card");
  int32& Step=State->Stage;
  if(ReceiptProp)ReceiptProp->SetActorHiddenInGame(State->Receipt);
  if(Step!=3&&Stalker&&!Stalker->IsHidden())Stalker->SetActorHiddenInGame(true);
  if(!State->Receipt&&Step!=3&&Near(-250,-560)){
   Prompt=TEXT("E / A   Pick up crumpled receipt");
-  if(Use){State->Receipt=true;Panel=9;Cue(TEXT("click"),GetActorLocation());if(Step!=3)Save(TEXT("HSII_auto"));return;}
+  if(Use){State->Receipt=true;Inspecting=0;Panel=9;Cue(TEXT("click"),GetActorLocation());if(Step!=3)Save(TEXT("HSII_auto"));return;}
  }
  if(Step==0&&Near(100,-460)){Prompt=TEXT("E / A   Inspect handwritten price card");if(Use){Step=1;Save(TEXT("HSII_auto"));}}
  else if(Step==1){
@@ -464,15 +676,38 @@ void AShopHUD::DrawHUD(){
   if(P->Notice>0)Label(P->Message,0,175,.85f,Accent);
   return;
  }
+ // Full-screen original art: 16:9, cropped to cover, tinted.
+ auto Backdrop=[&](UTexture2D* Tex,FLinearColor Tint){
+  if(!Tex)return;
+  const float Scale=FMath::Max(W/16.f,H/9.f);
+  DrawTexture(Tex,(W-16*Scale)*.5f,(H-9*Scale)*.5f,16*Scale,9*Scale,0,0,1,1,Tint);
+ };
+ if(P->Panel==2){DrawRect(FLinearColor::Black,0,0,W,H);Backdrop(P->HomeArt,FLinearColor(.35f,.38f,.5f));}
+ if(P->Panel==6){DrawRect(FLinearColor::Black,0,0,W,H);Backdrop(P->FlatArt,FLinearColor(.55f,.55f,.65f));}
+ if(P->Panel==9&&P->Inspecting==1&&P->KitchenArt){
+  // The photograph, held up to the light: a framed print in the centre of the screen.
+  DrawRect(FLinearColor(0,0,0,.8f),0,0,W,H);
+  const float PW=560*S,PH=315*S,X=(W-PW)*.5f,Y=H*.08f;
+  DrawRect(FLinearColor(.85f,.82f,.74f),X-14*S,Y-14*S,PW+28*S,PH+28*S);
+  DrawTexture(P->KitchenArt,X,Y,PW,PH,0,0,1,1,FLinearColor(.9f,.85f,.78f));
+ }
+ if(!P->Panel&&P->CardTime>0&&P->CardTex){
+  // Location card on arrival: the original background, fading out over the live scene.
+  const float A=FMath::Clamp(P->CardTime/1.2f,0.f,1.f);
+  Backdrop(P->CardTex,FLinearColor(.8f,.8f,.85f,A));
+  DrawRect(FLinearColor(0,0,0,.55f*A),0,H*.42f,W,72*S);
+  DrawText(P->CardTitle,FLinearColor(.93f,.84f,.68f,A),W*.075f,H*.42f+16*S,GEngine->GetLargeFont(),1.6f*S);
+ }
  FString T=P->Prompt;
  switch(P->Panel){
  case 1:T=TEXT("HS OF DEATH II    /    NON-CANON TEST\n\nEnter / A   New game     C / X   Continue     S / Y   Settings");break;
- case 2:T=TEXT("4:06     /     The corner shop\nThere is a corner shop forty-one doors from my flat.\n\nEnter / A   Enter shop");break;
+ case 2:T=TEXT("4:06     /     Your room\nThere is a corner shop forty-one doors from my flat. Tonight the phone rings first.\n\nEnter / A   Begin");break;
  case 7:{
   T=TEXT("INVENTORY  /  EVIDENCE");
   if(P->State->Stage)T+=TEXT("\n-  Blue price card. Handwritten in blue marker. The figures read 4:06.");
+  if(P->State->Photo)T+=TEXT("\n-  Photograph from the library chair. A kitchen, washed out to sepia. On the back: forty-one.");
   if(P->State->Receipt)T+=TEXT("\n-  Crumpled receipt. One bottle of milk. Dated tomorrow.");
-  if(!P->State->Stage&&!P->State->Receipt)T+=TEXT("\n(empty)");
+  if(!P->State->Stage&&!P->State->Receipt&&!P->State->Photo)T+=TEXT("\n(empty)");
   T+=P->State->Trust>0?TEXT("\nYou showed the keeper the card."):P->State->Trust<0?TEXT("\nYou kept the card hidden."):TEXT("");
   T+=TEXT("\nI   /   Enter     Close");break;}
  case 3:{
@@ -498,9 +733,12 @@ void AShopHUD::DrawHUD(){
  case 6:
   T=ShopRules::Outcome(P->Timer,true,P->State->Trust)==2?TEXT("Two sets of footsteps outside. The keeper kept their word."):TEXT("Only your footsteps. The shop door locks behind you.");
   if(P->State->Receipt)T+=TEXT("\nIn your pocket, the receipt. Tomorrow's date. Your handwriting.");
+  T+=TEXT("\nHome again. The flat is exactly as you left it, except the photograph is on your pillow.");
   T+=TEXT("\n\nENDING  /  NON-CANONICAL PROTOTYPE      Enter / A   Menu");break;
  case 8:T=TEXT("PAUSED\n\nEnter / A   Resume     S / Y   Settings     M / X   Save and quit to menu");break;
- case 9:T=TEXT("CRUMPLED RECEIPT\nOne bottle of milk, 4:06. The date is tomorrow's.\nThe signature is yours.\n\nE / Enter   Put it away");break;
+ case 9:T=P->Inspecting==1
+  ?TEXT("PHOTOGRAPH\nA kitchen you have never stood in. Pans in the sink, a towel on the oven door.\nOn the back, in blue marker: 41.\n\nE / Enter   Put it away")
+  :TEXT("CRUMPLED RECEIPT\nOne bottle of milk, 4:06. The date is tomorrow's.\nThe signature is yours.\n\nE / Enter   Put it away");break;
  default:T+=TEXT("\nWASD / sticks   Move & look    F / Y   Light    F5 / F9   Save / load    Shift   Run    I   Inventory    Esc   Pause");
  if(P->State->Stage)T+=TEXT("\nEvidence    Blue card   4:06");
  }
