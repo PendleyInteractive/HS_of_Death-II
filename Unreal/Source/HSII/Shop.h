@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/SaveGame.h"
+#include "Story.h"
 #include "Shop.generated.h"
 
 UCLASS()
@@ -19,6 +20,8 @@ public:
  UPROPERTY() bool Asked=false;
  UPROPERTY() bool Phone=false;
  UPROPERTY() bool Photo=false;
+ // Story scenes seen ("seen:<scene>") and choices made ("<scene>:<option index>").
+ UPROPERTY() TArray<FString> Story;
 };
 // Player options persist separately from story checkpoints.
 UCLASS()
@@ -92,10 +95,16 @@ public:
  FVector Steer(const AActor* Mover,const FVector& Dir) const;
  void StartHunt();
  void EndHunt(bool Survived);
+ // Story scenes from the Ren'Py scripts, played in Panel 11 over the frozen 3D view.
+ FStoryPlayer Story;
+ UPROPERTY() TObjectPtr<class UAudioComponent> Music;
+ bool Seen(const FString& Scene) const;
+ bool PlayScene(const FString& Scene);
+ void PumpStoryAudio();
  // 0 home, 1 street, 2 school library, 3 corner shop. Derived from position so saves and warps stay consistent.
  static int32 AreaOf(const FVector& P){return P.Y>10000.?2:P.Y>4000.?0:P.Y<-4000.?1:3;}
  FString Prompt,Message,Typed,SlotPrefix,DeathReason;
- // 0 play, 1 menu, 2 opening, 3 settings, 4 keeper, 5 death, 6 ending, 7 evidence, 8 pause, 9 inspect, 10 dying (scare before the death screen)
+ // 0 play, 1 menu, 2 opening, 3 settings, 4 keeper, 5 death, 6 ending, 7 evidence, 8 pause, 9 inspect, 10 dying (scare before the death screen), 11 story scene
  int32 Panel=1, Dial=0, Row=0, Choice=0, SettingsReturn=1;
  float Timer=0,Notice=0,StalkerCue=0;
  bool Steady=false;

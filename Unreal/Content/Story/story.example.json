@@ -1,0 +1,22 @@
+{
+ "speakers": {"c_ace": "Ace"},
+ "scenes": {
+  "hs2_frame": [
+   {"t": "say", "who": "", "text": "[Placeholder scene: the phone call. The real script is local only. Run Tools/rpy_to_story.py.]"},
+   {"t": "say", "who": "Ace", "text": "Placeholder line."},
+   {"t": "menu", "options": [
+    {"text": "Placeholder choice one.", "ops": [{"t": "say", "who": "Ace", "text": "Placeholder reply one."}]},
+    {"text": "Placeholder choice two.", "ops": [{"t": "say", "who": "Ace", "text": "Placeholder reply two."}]}
+   ]},
+   {"t": "jump", "to": "s_corner_shop"}
+  ],
+  "s_corner_shop": [
+   {"t": "say", "who": "", "text": "[Placeholder scene: the corner shop.]"},
+   {"t": "center", "text": "Placeholder card."}
+  ],
+  "s_kitchen": [
+   {"t": "say", "who": "", "text": "[Placeholder scene: the photograph.]"},
+   {"t": "say", "who": "Ace", "text": "Placeholder line."}
+  ]
+ }
+}

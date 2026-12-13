@@ -7,3 +7,6 @@ __pycache__/
 
 /LocalSources/
 /Evidence/
+
+# Converted story text from LocalSources (unpublished). Never commit.
+/Unreal/Content/Story/story.json

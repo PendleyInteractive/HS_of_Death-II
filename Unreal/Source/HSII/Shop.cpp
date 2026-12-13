@@ -452,6 +452,35 @@ void AShopPawn::Die(const FString& Reason){
  if(Footsteps&&Footsteps->IsPlaying())Footsteps->Stop();
  Scare();
 }
+bool AShopPawn::Seen(const FString& Scene) const{ return State&&State->Story.Contains(TEXT("seen:")+Scene); }
+bool AShopPawn::PlayScene(const FString& Scene){
+ if(!State||Seen(Scene)||!Story.Start(Scene))return false;
+ State->Story.AddUnique(TEXT("seen:")+Scene);
+ Panel=11;Choice=0;
+ if(Footsteps&&Footsteps->IsPlaying())Footsteps->Stop();
+ PumpStoryAudio();
+ return true;
+}
+void AShopPawn::PumpStoryAudio(){
+ for(const FString& Name:Story.Sounds){
+  USoundBase* S=Sounds.FindRef(FName(*Name));
+  const FString Path=TEXT("/Game/Archive/game/audio/sfx/")+Name;
+  if(!S&&FPackageName::DoesPackageExist(Path)&&(S=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Name))))Sounds.Add(FName(*Name),S);
+  if(S&&Volume>0)UGameplayStatics::PlaySound2D(this,S,Volume*.8f);
+ }
+ Story.Sounds.Reset();
+ if(Story.StopMusic&&Music)Music->FadeOut(3.f,0.f);
+ Story.StopMusic=false;
+ for(const FString& Name:Story.Music){
+  const FString Path=TEXT("/Game/Archive/game/audio/music/")+Name;
+  if(!FPackageName::DoesPackageExist(Path))continue;
+  if(auto S=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Name))){
+   if(Music)Music->Stop();
+   if(Volume>0)Music=UGameplayStatics::SpawnSound2D(this,S,Volume*.35f);
+  }
+ }
+ Story.Music.Reset();
+}
 FVector AShopPawn::Steer(const AActor* Mover,const FVector& Dir) const{
  // Local steering: if a solid prop or wall is in the way, take the nearest open heading instead.
  FCollisionQueryParams Q(TEXT("Pursuer"),false);Q.AddIgnoredActor(Mover);Q.AddIgnoredActor(this);
@@ -579,7 +608,25 @@ void AShopPawn::Tick(float Dt){
  else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top)){Panel=3;Row=0;SettingsReturn=1;}
  return;}
  if(Panel==7){if(Back||Use||Hit(EKeys::I)||Hit(EKeys::Gamepad_Special_Left))Panel=0;return;}
- if(Panel==9){if(Back||Use)Panel=0;return;}
+ if(Panel==9){if(Back||Use){Panel=0;if(Inspecting==1)PlayScene(TEXT("s_kitchen"));}return;}
+ if(Panel==11){
+  // Story scene: Enter / A continues, numbers or Up/Down + Enter choose, Esc / B skips to the next choice.
+  if(Story.Options.Num()){
+   const int32 Count=Story.Options.Num();
+   Choice=FMath::Clamp(Choice,0,Count-1);
+   if(Up||Hit(EKeys::W))Choice=(Choice+Count-1)%Count;
+   if(Down||Hit(EKeys::S))Choice=(Choice+1)%Count;
+   int32 Pick=-1;
+   const FKey Numbers[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four};
+   for(int32 i=0;i<FMath::Min(Count,4);++i)if(Hit(Numbers[i]))Pick=i;
+   if(Pick<0&&Use)Pick=Choice;
+   if(Pick>=0){State->Story.Add(FString::Printf(TEXT("%s:%d"),*Story.Scene,Pick));Choice=0;if(!Story.Pick(Pick))Panel=0;}
+  }
+  else if(Use){if(!Story.Step())Panel=0;}
+  else if(Back){while(Story.Step()&&!Story.Options.Num()){} if(!Story.Active())Panel=0;}
+  PumpStoryAudio();
+  if(!Panel&&State->Stage!=3)Save(TEXT("HSII_auto"));
+  return;}
  if(Panel==8){
   if(Use)Panel=0;
   else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top)){Panel=3;Row=0;SettingsReturn=8;}
@@ -695,7 +742,8 @@ void AShopPawn::Tick(float Dt){
      Prompt=TEXT("E / A   Answer the phone");
      if(Use){
       State->Phone=true;HallFlicker=2.5f;
-      Message=TEXT("4:06. Four rings, then a voice you almost know: \"The school library. The chair by the door.\" The line goes dead.");Notice=7;
+      // The phone call is the opening frame scene from the script, when it is available.
+      if(!PlayScene(TEXT("hs2_frame"))){Message=TEXT("4:06. Four rings, then a voice you almost know: \"The school library. The chair by the door.\" The line goes dead.");Notice=7;}
       Cue(TEXT("door_close"),FVector(1300,6000,150));
       Save(TEXT("HSII_auto"));
      }
@@ -761,7 +809,7 @@ void AShopPawn::Tick(float Dt){
    }
    if(Near(1390,-5700)){Prompt=TEXT("E / A   Enter the school library");if(Use){Go({-450,12000,100},0,Cover,TEXT("THE SCHOOL LIBRARY"));return;}}
    else if(Near(4000,-6000)){
-    if(State->Photo){Prompt=TEXT("E / A   Enter the corner shop");if(Use){Go({0,0,100},0,nullptr,nullptr);Message=TEXT("There is a corner shop forty-one doors from my flat.");Notice=4;return;}}
+    if(State->Photo){Prompt=TEXT("E / A   Enter the corner shop");if(Use){Go({0,0,100},0,nullptr,nullptr);if(!PlayScene(TEXT("s_corner_shop"))){Message=TEXT("There is a corner shop forty-one doors from my flat.");Notice=4;}return;}}
     else{Prompt=TEXT("The corner shop is locked. Something is waiting at the school first.");if(Use){Message=TEXT("The door won't give. Through the glass, a blue card on the counter.");Notice=3;}}
    }
    else if(Near(-560,-6000)){Prompt=TEXT("E / A   Go home");if(Use){Go({1100,6000,100},180,nullptr,nullptr);return;}}
@@ -769,7 +817,7 @@ void AShopPawn::Tick(float Dt){
   else{
    Prompt=State->Photo?TEXT("Leave by the door you came in"):TEXT("The chair by the door");
    // The lights go down once the photograph has been taken, and stay down on reload.
-   const float Target=State->Photo?(Steady?700.f:90.f):1300.f;
+   const float Target=State->Photo?(Steady?700.f:220.f):1300.f;
    for(auto& L:LibraryLights)if(L&&L->Intensity!=Target)L->SetIntensity(Target);
    // With the photograph taken and the lights down, turning toward the exit brings it out of the doorway.
    if(State->Photo&&!LibScareDone&&Panel==0&&FVector::Dist2D(Me,FVector(-700,12000,0))<500&&Facing(FVector(-700,12000,0))>.9f){
@@ -911,6 +959,43 @@ void AShopHUD::DrawHUD(){
   else if(A>0)DrawRect(FLinearColor(.55f,0,0,A*.6f*Calm),0,0,W,H);
  };
  if(P->Panel==10){Flash();return;}
+ if(P->Panel==11){
+  // A story scene over the dimmed 3D view: speaker, word-wrapped line, choices.
+  const FStoryPlayer& St=P->Story;
+  UFont* Font=GEngine->GetMediumFont();
+  auto Wrap=[&](const FString& In,float MaxW,float Sc){
+   TArray<FString> Out,Words;FString Line;In.ParseIntoArray(Words,TEXT(" "));
+   for(const FString& Wd:Words){
+    const FString Try=Line.IsEmpty()?Wd:Line+TEXT(" ")+Wd;float TW=0,TH=0;GetTextSize(Try,TW,TH,Font,Sc);
+    if(TW>MaxW&&!Line.IsEmpty()){Out.Add(Line);Line=Wd;}else Line=Try;
+   }
+   if(!Line.IsEmpty())Out.Add(Line);
+   return Out;
+  };
+  DrawRect(FLinearColor(0,0,0,St.Center?.82f:.45f),0,0,W,H);
+  const float Sc=1.3f*S,LineH=26*S;
+  if(St.Center){
+   const auto Lines=Wrap(St.Text,W*.6f,1.6f*S);
+   float Y=H*.42f-Lines.Num()*15*S;
+   for(const FString& L:Lines){float TW=0,TH=0;GetTextSize(L,TW,TH,Font,1.6f*S);DrawText(L,Paper,(W-TW)*.5f,Y,Font,1.6f*S);Y+=32*S;}
+  }else{
+   const auto Lines=Wrap(St.Text,W*.8f,Sc);
+   const float Top=H-(70+Lines.Num()*26)*S-(St.Options.Num()?St.Options.Num()*30*S+12*S:0);
+   DrawRect(FLinearColor(.005f,.009f,.012f,.9f),W*.06f,Top,W*.88f,H-Top-24*S);
+   DrawRect(Accent,W*.06f,Top,3*S,H-Top-24*S);
+   float Y=Top+14*S;
+   if(!St.Who.IsEmpty()){DrawText(St.Who.ToUpper(),Accent,W*.08f,Y,Font,1.1f*S);Y+=24*S;}
+   for(const FString& L:Lines){DrawText(L,FLinearColor(.93f,.85f,.7f),W*.08f,Y,Font,Sc);Y+=LineH;}
+   Y+=10*S;
+   for(int32 i=0;i<St.Options.Num();++i){
+    DrawText(FString::Printf(TEXT("%s %d.  %s"),i==P->Choice?TEXT(">"):TEXT("  "),i+1,*St.Options[i]),i==P->Choice?Paper:FLinearColor(.6f,.58f,.52f),W*.08f,Y,Font,Sc);Y+=30*S;
+   }
+  }
+  DrawText(St.Options.Num()?TEXT("1-4 / Up Down + Enter   choose"):TEXT("Enter / A   continue      Esc / B   skip"),FLinearColor(.6f,.58f,.52f),W*.08f,H-20*S,GEngine->GetSmallFont(),1.f*S);
+  if(St.Placeholder)DrawText(TEXT("PLACEHOLDER SCRIPT"),Accent,W*.8f,20*S,GEngine->GetSmallFont(),1.f*S);
+  Flash();
+  return;
+ }
  if(P->Panel==1){
   DrawRect(FLinearColor::Black,0,0,W,H);
   if(P->Cover){
@@ -1009,8 +1094,8 @@ void AShopHUD::DrawHUD(){
  // Held breath: a bar that drains over six seconds.
  if(!P->Panel&&P->Hidden){
   const float Left=ShopRules::BreathLeft(P->BreathHeld)/6.f;
-  DrawRect(FLinearColor(0,0,0,.6f),W*.5f-120*S,H*.82f,240*S,10*S);
-  DrawRect(P->Gasping?Accent:FLinearColor(.6f,.75f,.9f,.9f),W*.5f-120*S,H*.82f,240*S*Left,10*S);
+  DrawRect(FLinearColor(0,0,0,.6f),W*.5f-120*S,H*.7f,240*S,10*S);
+  DrawRect(P->Gasping?Accent:FLinearColor(.6f,.75f,.9f,.9f),W*.5f-120*S,H*.7f,240*S*Left,10*S);
  }
  // A small aiming dot for first-person interaction.
  if(!P->Panel&&P->CardTime<=0)DrawRect(FLinearColor(.93f,.85f,.7f,.55f),W*.5f-2*S,H*.5f-2*S,4*S,4*S);

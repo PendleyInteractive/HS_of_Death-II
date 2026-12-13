@@ -142,6 +142,26 @@ Route checks:
 Reviewed packaged screenshots: hidden with the breath bar (RenderedV7 ScreenShot00264), and the hunter's eyes after the stun (00265). Both are very dark, and the breath bar overlaps the prompt line.
 
 Not verified: being caught while hidden after a gasp, and a full 25 s survival without the test shortcut (the route sets HuntClock to 0.05 s after the stun). Hunter sight was not tested on its own.
+## Story scenes from the Ren'Py scripts on 2026-12-13 (Claude Code)
+
+Tools/rpy_to_story.py converts LocalSources/game/*.rpy into Unreal/Content/Story/story.json: 43 scenes, 748 ops. That file is git-ignored because it holds unpublished text. story.example.json is a committed placeholder. The Story folder is staged as non-UFS, so packaged builds read it.
+
+| Check | Result and evidence |
+|---|---|
+| Run_Tests.bat | Exit 0. Route takes 131.3 s in PIE. Evidence/RunTests14.txt and Evidence/Automation7.json |
+| Packaged CornerShopV2 | Package22. The log shows "Story: loaded 43 scenes". The route succeeded in RenderedV8 in 130.3 s. |
+
+The route plays three scenes through to the end, taking the first option at menus, and checks that each is recorded as seen:
+- hs2_frame, on answering the phone.
+- s_kitchen, after putting the photograph away.
+- s_corner_shop, on entering the shop.
+
+Reviewed packaged screenshot: the frame scene, with its narrator line over the dimmed bedroom (RenderedV8 ScreenShot00290).
+
+Not verified:
+- Scene audio, because automated runs use -nosound.
+- Choices other than the first option.
+- The placeholder file path, because every test run had the local story.json.
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.
