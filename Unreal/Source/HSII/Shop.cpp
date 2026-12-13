@@ -284,6 +284,8 @@ void AShopPawn::BeginPlay(){
  Stalker=Figure({420,0,0});
  // The figure used by every jump scare. Parked out of the world until it is needed.
  Lunger=Figure({0,0,-5000});
+ // The thing that walks the library once the lights are down.
+ Hunter=Figure({600,12300,-5000});
 
  auto Lamp=[&](FVector Pos,FLinearColor Color,float Intensity,float Radius){
   auto A=GetWorld()->SpawnActor<AActor>();
@@ -399,7 +401,9 @@ void AShopPawn::BeginPlay(){
   }
  }
  for(int t=0;t<2;++t){
-  Box({-250.+t*500,11750,38},{1.6,.9,.76},Wood);
+  // A tabletop on legs: room underneath to hide.
+  Box({-250.+t*500,11750,73},{1.6,.9,.06},Wood);
+  for(int lx:{-1,1})for(int ly:{-1,1})Detail({-250.+t*500+lx*72,11750.+ly*38,35},{.05,.05,.7},Wood,Drum);
   for(int c:{-1,1})Box({-250.+t*500+c*45,11680,25},{.45,.45,.5},Navy);
  }
  // The folding chair by the door, with a photograph on the seat.
@@ -424,6 +428,9 @@ void AShopPawn::Load(const FString& Slot){
  auto S=Cast<UShopSave>(UGameplayStatics::LoadGameFromSlot(SlotPrefix+Slot,0));
  if(!S){Message=TEXT("Slot unavailable"); Notice=2;return;}
  State=S; Panel=Dial=0; Timer=0; DeathReason.Empty(); DeathDelay=0;
+ // A retry replays the library hunt from the photograph.
+ if(Hunt||Hidden){SetActorEnableCollision(true);GetCharacterMovement()->SetMovementMode(MOVE_Walking);}
+ EndHunt(false);LibScareDone=false;
  SetActorLocation(S->Position,false,nullptr,ETeleportType::TeleportPhysics);
  if(Stalker){Stalker->SetActorHiddenInGame(true);Stalker->SetActorLocation({420,0,0});}
 }
@@ -444,6 +451,30 @@ void AShopPawn::Die(const FString& Reason){
  DeathReason=Reason;Panel=10;DeathDelay=.8f;
  if(Footsteps&&Footsteps->IsPlaying())Footsteps->Stop();
  Scare();
+}
+FVector AShopPawn::Steer(const AActor* Mover,const FVector& Dir) const{
+ // Local steering: if a solid prop or wall is in the way, take the nearest open heading instead.
+ FCollisionQueryParams Q(TEXT("Pursuer"),false);Q.AddIgnoredActor(Mover);Q.AddIgnoredActor(this);
+ const FVector A=Mover->GetActorLocation()+FVector(0,0,100);
+ auto Open=[&](const FVector& D){FHitResult H;
+  return !GetWorld()->SweepSingleByChannel(H,A,A+D*110,FQuat::Identity,ECC_Visibility,FCollisionShape::MakeSphere(32),Q);};
+ if(Open(Dir))return Dir;
+ for(float Turn:{35.f,-35.f,70.f,-70.f,105.f,-105.f}){
+  const FVector Heading=Dir.RotateAngleAxis(Turn,FVector::UpVector);
+  if(Open(Heading))return Heading;
+ }
+ return Dir;
+}
+void AShopPawn::StartHunt(){
+ if(!Hunter)return;
+ Hunt=true;HuntClock=25.f;Chasing=false;StunClock=-1;HeardClock=0;PatrolIndex=0;BreathHeld=0;Gasping=false;
+ Hunter->SetActorLocation({600,12300,0});Hunter->SetActorHiddenInGame(false);
+ Message=TEXT("The door will not open. Something is walking between the shelves. Hide. Hold your breath. Last until the lights come back.");Notice=6;
+}
+void AShopPawn::EndHunt(bool Survived){
+ Hunt=Hidden=Chasing=Gasping=false;BreathHeld=0;
+ if(Hunter){Hunter->SetActorHiddenInGame(true);Hunter->SetActorLocation({600,12300,-5000});}
+ if(Survived){Message=TEXT("The lights come back up. The shelves are only shelves. The door gives.");Notice=4;Cue(TEXT("door_open_creaky"),FVector(-700,12000,120));}
 }
 void AShopPawn::Scare(){
  if(!Lunger)return;
@@ -480,7 +511,7 @@ void AShopPawn::TickScare(float Dt){
  // Camera: head bob while walking, plus the jolt and FOV punch of a scare.
  const float Jolt=Steady?0.f:FMath::Clamp((ScareTime-.3f)/.6f,0.f,1.f);
  const float Stride=FMath::Clamp(GetVelocity().Size2D()/240.f,0.f,1.35f);
- FVector Offset(0,0,Steady?0.f:-FMath::Abs(FMath::Sin(Phase))*Stride*2.2f);
+ FVector Offset(0,0,(Steady?0.f:-FMath::Abs(FMath::Sin(Phase))*Stride*2.2f)+(Hidden?-102.f:0.f));
  FRotator Tilt(0,0,Steady?0.f:FMath::Sin(Phase*.5f)*Stride*.6f);
  if(Jolt>0){Offset+=FMath::VRand()*4.f*Jolt;Tilt.Roll+=FMath::FRandRange(-3.f,3.f)*Jolt;}
  View->SetRelativeLocationAndRotation(Offset,Tilt);
@@ -539,7 +570,8 @@ void AShopPawn::Tick(float Dt){
   State=NewObject<UShopSave>(this);SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
   Panel=2;Dial=0;Timer=0;DeathReason.Empty();C->SetControlRotation(FRotator::ZeroRotator);
   ApparitionDone=TvDone=ChairDone=BreathDone=GlimpseDone=false;HallFlicker=TvTime=CardTime=0;PhoneRing=1.5f;
-  BedScareDone=StreetScareDone=LibScareDone=false;ScareTime=DeathDelay=BreathClock=StreetDark=0;
+  BedScareDone=StreetScareDone=LibScareDone=false;ScareTime=DeathDelay=BreathClock=StreetDark=0;EndHunt(false);
+  TorchDead=TorchBurst=TorchCharge=0;Overloaded=false;Torch->SetIntensity(1100);Torch->SetVisibility(true);
   for(auto& L:StreetLights)if(L)L->SetVisibility(true);
   if(KitchenChair)KitchenChair->SetActorLocationAndRotation({1030,5720,25},FRotator::ZeroRotator);
  }
@@ -607,14 +639,37 @@ void AShopPawn::Tick(float Dt){
  if(Hit(EKeys::I)||Hit(EKeys::Gamepad_Special_Left)){Panel=7;return;}
  if(Hit(EKeys::F5)&&State->Stage!=3)Save(TEXT("HSII_manual"));
  if(Hit(EKeys::F9)){Load(TEXT("HSII_manual"));return;}
- if(Hit(EKeys::F)||Hit(EKeys::Gamepad_FaceButton_Top))Torch->ToggleVisibility();
+ // Torch: tap to toggle (on release). Hold to overload it: a blinding burst, then the torch is dead for 8 s.
+ TorchDead=FMath::Max(0.f,TorchDead-Dt);
+ if(TorchBurst>0){TorchBurst-=Dt;Torch->SetIntensity(TorchBurst>0?9000.f:1100.f);if(TorchBurst<=0)Torch->SetVisibility(false);}
+ if(TorchDead<=0&&!Torch->IsVisible()&&Overloaded){Overloaded=false;Torch->SetVisibility(true);}
+ if(C->IsInputKeyDown(EKeys::F)||C->IsInputKeyDown(EKeys::Gamepad_FaceButton_Top)){
+  TorchCharge+=Dt;
+  if(TorchCharge>=.8f&&!Overloaded&&TorchDead<=0&&Torch->IsVisible()){
+   Overloaded=true;TorchBurst=.15f;TorchDead=8.f;
+   Cue(TEXT("static_burst"),GetActorLocation(),1.6f);
+   if(Hunt&&Hunter){
+    const FVector To=Hunter->GetActorLocation()+FVector(0,0,150)-GetActorLocation();
+    if(To.Size2D()<700&&FVector::DotProduct(C->GetControlRotation().Vector().GetSafeNormal2D(),To.GetSafeNormal2D())>.85f){
+     StunClock=0;Chasing=false;Cue(TEXT("stinger_slam"),Hunter->GetActorLocation()+FVector(0,0,150),.6f);
+     Message=TEXT("It reels back from the light.");Notice=2;
+    }
+   }
+  }
+ }else{
+  if(TorchCharge>0&&TorchCharge<.4f&&TorchDead<=0)Torch->ToggleVisibility();
+  else if(TorchCharge>0&&TorchCharge<.4f){Message=TEXT("The torch is dead. Give it a moment.");Notice=1.5f;}
+  TorchCharge=0;
+ }
  if(!ControlsAdded&&Controls)if(auto Sub=ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(C->GetLocalPlayer())){Sub->AddMappingContext(Controls,0);ControlsAdded=true;}
  auto Value=[C](UInputAction* A){auto In=Cast<UEnhancedPlayerInput>(C->PlayerInput);return In&&A?In->GetActionValue(A).Get<FVector2D>():FVector2D::ZeroVector;};
  const FVector2D Move=Value(MoveAction),Look=Value(LookAction),Stick=Value(StickLookAction);
  AddControllerYawInput(Sensitivity*(Look.X+Dt*100*Stick.X));
  AddControllerPitchInput((InvertY?1.f:-1.f)*Sensitivity*(Look.Y+Dt*75*Stick.Y));
- AddMovementInput(GetActorForwardVector(),Move.Y);
- AddMovementInput(GetActorRightVector(),Move.X);
+ if(!Hidden){
+  AddMovementInput(GetActorForwardVector(),Move.Y);
+  AddMovementInput(GetActorRightVector(),Move.X);
+ }
  auto Near=[this](double X,double Y){return FVector::Dist2D(GetActorLocation(),FVector(X,Y,0))<190;};
  CardTime-=Dt;
  const int32 Zone=AreaOf(GetActorLocation());
@@ -718,7 +773,60 @@ void AShopPawn::Tick(float Dt){
    for(auto& L:LibraryLights)if(L&&L->Intensity!=Target)L->SetIntensity(Target);
    // With the photograph taken and the lights down, turning toward the exit brings it out of the doorway.
    if(State->Photo&&!LibScareDone&&Panel==0&&FVector::Dist2D(Me,FVector(-700,12000,0))<500&&Facing(FVector(-700,12000,0))>.9f){
-    LibScareDone=true;Scare();
+    LibScareDone=true;Scare();StartHunt();
+   }
+   if(Hunt&&Hunter){
+    HuntClock-=Dt;
+    if(HuntClock<=0)EndHunt(true);
+    else{
+     // Hiding places: under the two study tables. Collision and movement are off while hidden.
+     auto Hide=[&](bool On,double X){
+      Hidden=On;BreathHeld=0;Gasping=false;
+      SetActorEnableCollision(!On);
+      if(On){GetCharacterMovement()->DisableMovement();SetActorLocation({X,11750,88},false,nullptr,ETeleportType::TeleportPhysics);}
+      else{GetCharacterMovement()->SetMovementMode(MOVE_Walking);SetActorLocation({X,11850,100},false,nullptr,ETeleportType::TeleportPhysics);}
+     };
+     if(Hidden){Prompt=TEXT("Hidden under the table.   Hold RMB / LT   hold your breath     E / A   come out");if(Use)Hide(false,Me.X);}
+     else if(FVector::Dist2D(Me,FVector(-250,11840,0))<120||FVector::Dist2D(Me,FVector(250,11840,0))<120){
+      Prompt=TEXT("E / A   Hide under the table");
+      if(Use)Hide(true,Me.X<0?-250.:250.);
+     }
+     else Prompt=FString::Printf(TEXT("Stay out of its sight. Hide.   The lights come back in %d"),FMath::CeilToInt(HuntClock));
+     // Breath: six seconds, then a gasp it can hear across the room.
+     const bool Holding=Hidden&&!Gasping&&(C->IsInputKeyDown(EKeys::RightMouseButton)||C->IsInputKeyDown(EKeys::Gamepad_LeftTrigger));
+     BreathHeld=Holding?BreathHeld+Dt:FMath::Max(0.f,BreathHeld-Dt*1.5f);
+     float Burst=0.f;
+     if(Holding&&ShopRules::BreathLeft(BreathHeld)<=0){Gasping=true;Burst=800.f;Cue(TEXT("breathing"),Me,1.3f);Message=TEXT("You gasp for air.");Notice=2;}
+     if(Gasping&&BreathHeld<1.f)Gasping=false;
+     const FVector HP=Hunter->GetActorLocation();
+     const float Gap=FVector::Dist2D(HP,Me);
+     if(StunClock>=0){StunClock+=Dt;if(!ShopRules::Stunned(StunClock))StunClock=-1;}
+     if(ShopRules::Heard(FMath::Max(Burst,ShopRules::Noise(Hidden,Holding,Running,Speed>30)),Gap)){LastHeard=Me;HeardClock=2.f;}
+     HeardClock-=Dt;
+     // Sight: in the open, within 9 m, in front of it, nothing in between.
+     bool Sees=false;
+     if(!Hidden&&Gap<900&&FVector::DotProduct(Hunter->GetActorForwardVector(),(Me-HP).GetSafeNormal2D())>.3f){
+      FHitResult H;FCollisionQueryParams Q(TEXT("Sight"),false);Q.AddIgnoredActor(Hunter);Q.AddIgnoredActor(this);
+      Sees=!GetWorld()->LineTraceSingleByChannel(H,HP+FVector(0,0,200),Me+FVector(0,0,60),ECC_Visibility,Q);
+     }
+     if(Sees){Chasing=true;LastHeard=Me;HeardClock=2.f;}
+     else if(HeardClock<=0)Chasing=false;
+     static const FVector Patrol[]={{550,12000,0},{-10,12250,0},{-450,11650,0},{500,11620,0}};
+     const bool Alert=Chasing||HeardClock>0;
+     const FVector Goal=Alert?LastHeard:Patrol[PatrolIndex];
+     if(!Alert&&FVector::Dist2D(HP,Goal)<80)PatrolIndex=(PatrolIndex+1)%4;
+     if(StunClock<0){
+      const FVector Dir=Steer(Hunter,(Goal-HP).GetSafeNormal2D());
+      FVector Next=HP+Dir*ShopRules::HunterSpeed(Alert)*Dt;Next.Z=0;
+      Hunter->SetActorLocationAndRotation(Next,Dir.Rotation());
+     }
+     StalkerCue-=Dt;
+     if(Gap<450&&StalkerCue<=0){Cue(Alert?TEXT("heartbeat_fast"):TEXT("breathing"),HP+FVector(0,0,150));StalkerCue=1.3f;}
+     if(StunClock<0&&ShopRules::Caught(Gap)&&(!Hidden||Alert)){
+      if(Hidden){SetActorEnableCollision(true);GetCharacterMovement()->SetMovementMode(MOVE_Walking);}
+      EndHunt(false);Die(TEXT("It found you between the shelves."));return;
+     }
+    }
    }
    if(!State->Photo&&Near(-560,12260)){
     Prompt=TEXT("E / A   Pick up the photograph");
@@ -728,7 +836,8 @@ void AShopPawn::Tick(float Dt){
      Save(TEXT("HSII_auto"));return;
     }
    }
-   if(Near(-660,12000)){Prompt=TEXT("E / A   Back to the street");if(Use){Go({1390,-5950,100},-90,nullptr,nullptr);return;}}
+   if(Hunt&&Near(-660,12000)){Prompt=TEXT("The door will not open.");}
+   else if(Near(-660,12000)){Prompt=TEXT("E / A   Back to the street");if(Use){Go({1390,-5950,100},-90,nullptr,nullptr);return;}}
   }
   return;
  }
@@ -779,17 +888,7 @@ void AShopPawn::Tick(float Dt){
  // Adaptive pursuit: speed depends on the keeper's trust and on the torch.
  Stalker->SetActorHiddenInGame(false);
  FVector From=Stalker->GetActorLocation(), To=GetActorLocation();To.Z=0;
- FVector Dir=(To-From).GetSafeNormal2D();
- // Local steering: if a solid prop or wall is in the way, take the nearest open heading instead.
- {
-  FCollisionQueryParams Q(TEXT("Pursuer"),false);Q.AddIgnoredActor(Stalker);Q.AddIgnoredActor(this);
-  auto Open=[&](const FVector& D){FHitResult H;const FVector A=From+FVector(0,0,100);
-   return !GetWorld()->SweepSingleByChannel(H,A,A+D*110,FQuat::Identity,ECC_Visibility,FCollisionShape::MakeSphere(32),Q);};
-  if(!Open(Dir))for(float Turn:{35.f,-35.f,70.f,-70.f,105.f,-105.f}){
-   const FVector Heading=Dir.RotateAngleAxis(Turn,FVector::UpVector);
-   if(Open(Heading)){Dir=Heading;break;}
-  }
- }
+ const FVector Dir=Steer(Stalker,(To-From).GetSafeNormal2D());
  // It stands in the doorway for a moment before it moves, giving the player a head start.
  const bool Emerging=ShopRules::Seconds(State->Trust)-Timer<1.5f;
  Stalker->SetActorLocationAndRotation(From+Dir*(Emerging?0.f:ShopRules::StalkerSpeed(State->Trust,Torch->IsVisible()))*Dt,Dir.Rotation());
@@ -907,6 +1006,12 @@ void AShopHUD::DrawHUD(){
  DrawRect(FLinearColor(.005f,.009f,.012f,.88f),W*.045f,Y,W*.91f,H-Y-20*S);
  DrawRect(Accent,W*.045f,Y,3*S,H-Y-20*S);
  DrawText(T,FLinearColor(.93f,.85f,.7f),W*.07f,Y+17*S,GEngine->GetMediumFont(),1.32f*S);
+ // Held breath: a bar that drains over six seconds.
+ if(!P->Panel&&P->Hidden){
+  const float Left=ShopRules::BreathLeft(P->BreathHeld)/6.f;
+  DrawRect(FLinearColor(0,0,0,.6f),W*.5f-120*S,H*.82f,240*S,10*S);
+  DrawRect(P->Gasping?Accent:FLinearColor(.6f,.75f,.9f,.9f),W*.5f-120*S,H*.82f,240*S*Left,10*S);
+ }
  // A small aiming dot for first-person interaction.
  if(!P->Panel&&P->CardTime<=0)DrawRect(FLinearColor(.93f,.85f,.7f,.55f),W*.5f-2*S,H*.5f-2*S,4*S,4*S);
  Flash();

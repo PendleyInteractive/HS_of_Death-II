@@ -22,5 +22,15 @@ int main(){
  // Dialogue: asking about the chimes is a one-time extra choice that does not change trust.
  if(ShopRules::Choices(false)!=3||ShopRules::Choices(true)!=2)return 11;
  if(ShopRules::Reply(0)!=1||ShopRules::Reply(1)!=-1||ShopRules::Reply(2)!=0)return 12;
+ // The hunt: hiding with held breath is silent, running carries furthest.
+ if(ShopRules::Noise(true,true,false,false)!=0.f)return 13;
+ if(!(ShopRules::Noise(false,false,true,true)>ShopRules::Noise(false,false,false,true)))return 14;
+ if(!(ShopRules::Noise(true,false,false,false)<ShopRules::Noise(false,false,false,true)))return 15;
+ if(!ShopRules::Heard(350,200)||ShopRules::Heard(0,10))return 16;
+ // Breath runs out at six seconds, the stun lasts three.
+ if(ShopRules::BreathLeft(0)!=6.f||ShopRules::BreathLeft(6)!=0.f||ShopRules::BreathLeft(9)!=0.f)return 17;
+ if(!ShopRules::Stunned(0)||!ShopRules::Stunned(2.9f)||ShopRules::Stunned(3)||ShopRules::Stunned(-1))return 18;
+ // A chasing hunter beats walking (240) and loses to running (445).
+ if(!(ShopRules::HunterSpeed(true)>240&&ShopRules::HunterSpeed(true)<445&&ShopRules::HunterSpeed(false)<240))return 19;
  return 0;
 }

@@ -15,4 +15,15 @@ constexpr bool Caught(float distance){return distance<90.f;}
 // Keeper dialogue: 0 show the card, 1 hide it, 2 ask about the chimes (only once).
 constexpr int Choices(bool asked){return asked?2:3;}
 constexpr int Reply(int choice){return choice==0?1:choice==1?-1:0;}
+// The hunt: how far the player can be heard (cm). Hiding and holding your breath is silent.
+constexpr float Noise(bool hidden,bool holding,bool running,bool moving){
+ return hidden?(holding?0.f:150.f):running?900.f:moving?350.f:120.f;
+}
+constexpr bool Heard(float noise,float distance){return distance<noise;}
+// Breath can be held for six seconds. When it runs out the player gasps.
+constexpr float BreathLeft(float held){return held>=6.f?0.f:6.f-held;}
+// An overloaded torch stuns the hunter for three seconds.
+constexpr bool Stunned(float since){return since>=0.f&&since<3.f;}
+// It patrols slowly. Chasing, it outpaces a walking player (240) but not a running one (445).
+constexpr float HunterSpeed(bool chasing){return chasing?290.f:120.f;}
 }

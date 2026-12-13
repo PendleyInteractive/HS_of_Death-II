@@ -123,6 +123,25 @@ Reviewed packaged screenshots:
 - Library scare (00230).
 
 Not verified: the death scare itself was not captured. Only the death screen afterwards was. Audio was disabled in the automated runs (-nosound), so the stinger was not heard.
+## Library hunt: hide, hold breath, torch stun on 2026-12-13 (Claude Code)
+
+| Check | Result and evidence |
+|---|---|
+| Rules.bat | PASS. New checks 13 to 19 cover noise, hearing, breath (6 s), stun (3 s), and hunter speed between walking and running. |
+| Run_Tests.bat | Exit 0. Route takes 89.7 s in PIE. Evidence/RunTests13.txt and Evidence/Automation6.json |
+| Packaged CornerShopV2 | Package21. The route succeeded in RenderedV7 in 88.9 s. |
+| Failure found and fixed | RunTests12 failed. The torch now toggles on release and overloads on a 0.8 s hold. A route wait after a torch tap counted as a hold and overloaded the torch, so the apparition could not be lit. The route was fixed, and New Game now also resets the torch. |
+
+Route checks:
+- The hunt begins after the library exit scare, and the exit is locked.
+- The player can hide under a table and hold breath (BreathHeld > 0.5 with no gasp).
+- The player can come out of hiding.
+- Overloading the torch while facing the hunter within 7 m stuns it.
+- The hunt ends and the door opens.
+
+Reviewed packaged screenshots: hidden with the breath bar (RenderedV7 ScreenShot00264), and the hunter's eyes after the stun (00265). Both are very dark, and the breath bar overlaps the prompt line.
+
+Not verified: being caught while hidden after a gasp, and a full 25 s survival without the test shortcut (the route sets HuntClock to 0.05 s after the stun). Hunter sight was not tested on its own.
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.

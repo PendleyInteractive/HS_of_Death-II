@@ -82,6 +82,16 @@ public:
  FVector BreathAt=FVector::ZeroVector;
  void Scare();
  void TickScare(float Dt);
+ // The library hunt: hide, hold your breath, overload the torch to stun it, last until the lights return.
+ UPROPERTY() TObjectPtr<AActor> Hunter;
+ bool Hunt=false, Hidden=false, Chasing=false, Gasping=false, Overloaded=false;
+ float HuntClock=0, BreathHeld=0, StunClock=-1, TorchCharge=0, TorchDead=0, TorchBurst=0, HeardClock=0;
+ FVector LastHeard=FVector::ZeroVector;
+ int32 PatrolIndex=0;
+ // Steering shared by the pursuers: the nearest open heading around solid props.
+ FVector Steer(const AActor* Mover,const FVector& Dir) const;
+ void StartHunt();
+ void EndHunt(bool Survived);
  // 0 home, 1 street, 2 school library, 3 corner shop. Derived from position so saves and warps stay consistent.
  static int32 AreaOf(const FVector& P){return P.Y>10000.?2:P.Y>4000.?0:P.Y<-4000.?1:3;}
  FString Prompt,Message,Typed,SlotPrefix,DeathReason;

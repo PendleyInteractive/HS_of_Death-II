@@ -20,6 +20,7 @@ class FShopRoute final : public IAutomationLatentCommand {
  double StartX=0;
  const bool Capture=FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"));
  FKey Held;
+ double ReleaseAt=0;
  FString Prefix=FGuid::NewGuid().ToString()+TEXT("_");
 public:
  explicit FShopRoute(FAutomationTestBase* InTest):Test(InTest){}
@@ -40,8 +41,9 @@ public:
    PC->InputKey(FInputKeyEventArgs(nullptr,FInputDeviceId::CreateFromInternalId(0),Key,Event,FPlatformTime::Cycles64()));
   };
   Next=World->GetTimeSeconds()+0.12f;
-  if(Held.IsValid()){Send(Held,IE_Released);Held=FKey();return false;}
-  auto Tap=[&](FKey Key){Send(Key,IE_Pressed);Held=Key;};
+  if(Held.IsValid()){if(World->GetTimeSeconds()<ReleaseAt)return false;Send(Held,IE_Released);Held=FKey();return false;}
+  auto Tap=[&](FKey Key){Send(Key,IE_Pressed);Held=Key;ReleaseAt=0;};
+  auto Hold=[&](FKey Key,double Secs){Send(Key,IE_Pressed);Held=Key;ReleaseAt=World->GetTimeSeconds()+Secs;};
   auto At=[P](double X,double Y){P->SetActorLocation(FVector(X,Y,100),false,nullptr,ETeleportType::TeleportPhysics);};
   auto Check=[&](bool Ok,const TCHAR* Label){
    if(!Ok)Test->AddError(FString::Printf(TEXT("Branch %d step %d: %s"),Route,Step,Label));
@@ -54,7 +56,9 @@ public:
    case 4: Check(!P->Torch->IsVisible(),TEXT("Torch off"));Tap(EKeys::F);Step=50;return false;
    // Prelude: the flat, the street, the school library, then into the shop.
    case 50: Check(P->Torch->IsVisible()&&AShopPawn::AreaOf(P->GetActorLocation())==0&&!P->State->Phone,TEXT("Home start"));At(60,5880);Tap(EKeys::E);break;
-   case 51: Check(P->State->Phone,TEXT("Phone answered"));At(400,6000);PC->SetControlRotation(FRotator::ZeroRotator);Tap(EKeys::F);Next+=2.8f;break;
+   case 51: Check(P->State->Phone,TEXT("Phone answered"));At(400,6000);PC->SetControlRotation(FRotator::ZeroRotator);Tap(EKeys::F);Step=96;return false;
+   // Wait for the hall light to fail only after the torch key is released (a long hold would overload it).
+   case 96: Next+=2.8f;Step=52;return false;
    case 52: Check(!P->Apparition->IsHidden(),TEXT("Apparition at the door"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=53;return false;
    case 53: Tap(EKeys::F);break;
    case 54: Check(P->ApparitionDone&&P->Apparition->IsHidden(),TEXT("Apparition gone when lit"));Step=70;return false;
@@ -85,7 +89,15 @@ public:
    case 60: Tap(EKeys::E);break;
    case 61: Check(P->Panel==0,TEXT("Photograph put away"));Base=P->ScareCount;At(-400,12000);PC->SetControlRotation(FRotator(0,180,0));Next+=0.15f;Step=87;return false;
    case 87: Check(P->ScareCount>Base&&P->LibScareDone,TEXT("Scare at the library exit"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=1.0f;Step=88;return false;
-   case 88: At(-600,12000);Tap(EKeys::E);Step=62;return false;
+   // The hunt: the door is locked, hide under a table, hold your breath, come out, stun it with the torch.
+   case 88: Check(P->Hunt&&!P->Hunter->IsHidden(),TEXT("Hunt begins"));At(-600,12000);Tap(EKeys::E);Step=89;return false;
+   case 89: Check(AShopPawn::AreaOf(P->GetActorLocation())==2,TEXT("Door locked during the hunt"));At(-250,11850);Tap(EKeys::E);Step=90;return false;
+   case 90: Check(P->Hidden,TEXT("Hiding under the table"));PC->SetControlRotation(FRotator(0,90,0));Hold(EKeys::RightMouseButton,1.0);Step=91;return false;
+   case 91: Check(P->BreathHeld>.5f&&!P->Gasping,TEXT("Holding breath"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=92;return false;
+   case 92: Tap(EKeys::E);Step=93;return false;
+   case 93: Check(!P->Hidden,TEXT("Out of hiding"));PC->SetControlRotation(FRotator::ZeroRotator);P->Hunter->SetActorLocation(P->GetActorLocation()+FVector(500,0,-100));Hold(EKeys::F,1.0);Step=94;return false;
+   case 94: Check(P->StunClock>=0,TEXT("Torch overload stuns it"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));P->HuntClock=0.05f;Next+=0.3f;Step=95;return false;
+   case 95: Check(!P->Hunt,TEXT("The lights return"));At(-600,12000);Tap(EKeys::E);Step=62;return false;
    case 62: Check(AShopPawn::AreaOf(P->GetActorLocation())==1,TEXT("Back on the street"));At(3950,-6000);Tap(EKeys::E);break;
    case 63: Check(AShopPawn::AreaOf(P->GetActorLocation())==3,TEXT("Into the corner shop"));Step=5;return false;
    case 5: {FHitResult Hit;World->LineTraceSingleByChannel(Hit,FVector(260,0,100),FVector(530,0,100),ECC_Visibility);Check(Hit.GetActor()==P->Door,TEXT("Locked door collision"));} At(100,-320);Tap(EKeys::E);break;
