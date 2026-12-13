@@ -53,15 +53,21 @@ public:
    case 5: {FHitResult Hit;World->LineTraceSingleByChannel(Hit,FVector(260,0,100),FVector(530,0,100),ECC_Visibility);Check(Hit.GetActor()==P->Door,TEXT("Locked door collision"));} At(100,-320);Tap(EKeys::E);break;
    case 6: Check(P->State->Stage==1,TEXT("Evidence"));Tap(EKeys::I);Step=31;return false;
    case 31: Check(P->Panel==7,TEXT("Evidence viewed"));Tap(EKeys::I);break;
-   case 32: Check(P->Panel==0,TEXT("Evidence closed"));Tap(EKeys::F5);Step=7;return false;
+   case 32: Check(P->Panel==0,TEXT("Evidence closed"));At(-250,-470);Tap(EKeys::E);Step=33;return false;
+   case 33: Check(P->State->Receipt&&P->Panel==9,TEXT("Receipt inspected"));Tap(EKeys::E);break;
+   case 34: Check(P->Panel==0,TEXT("Inspection closed"));Tap(EKeys::Gamepad_FaceButton_Right);break;
+   case 35: Check(P->Panel==8,TEXT("Pause menu"));Tap(EKeys::S);break;
+   case 36: Check(P->Panel==3,TEXT("Settings from pause"));Tap(EKeys::Down);break;
+   case 37: Check(P->Row==1,TEXT("Settings row"));Tap(EKeys::Gamepad_FaceButton_Right);break;
+   case 38: Check(P->Panel==8,TEXT("Back to pause"));Tap(EKeys::Enter);break;
+   case 39: Check(P->Panel==0,TEXT("Resumed"));Tap(EKeys::F5);Step=7;return false;
    case 7: At(100,320);Tap(EKeys::F9);break;
    case 8: Check(P->GetActorLocation().Y<0,TEXT("Manual load"));At(100,320);Tap(EKeys::E);break;
-   case 9: if(FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"))){PC->ConsoleCommand(TEXT("Shot"));}Check(P->Panel==4,TEXT("Talk"));Tap(Route?EKeys::H:EKeys::A);break;
-   case 10: if(Route)Tap(EKeys::I);break;
-   case 11: if(Route)Tap(EKeys::D);break;
-   case 12: if(Route)Tap(EKeys::E);break;
-   case 13: Tap(EKeys::Enter);break;
-   case 14: Check(P->State->Trust==(Route?-1:1),TEXT("Typed reply"));At(-400,0);Tap(EKeys::E);break;
+   case 9: if(FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"))){PC->ConsoleCommand(TEXT("Shot"));}Check(P->Panel==4,TEXT("Talk"));Tap(Route?EKeys::Three:EKeys::One);break;
+   case 10: if(Route){Check(P->State->Asked&&P->Panel==4,TEXT("Asked about chimes"));Tap(EKeys::Gamepad_DPad_Down);}break;
+   case 11: if(Route){Check(P->Choice==1,TEXT("Dialogue cursor"));Tap(EKeys::Gamepad_FaceButton_Bottom);}break;
+   case 12: case 13: break;
+   case 14: Check(P->State->Trust==(Route?-1:1)&&P->Panel==0,TEXT("Dialogue branch"));At(-400,0);Tap(EKeys::E);break;
    case 15: Check(P->State->Chimes==0,TEXT("Wrong order"));At(-400,360);Tap(EKeys::E);break;
    case 16: At(-400,-360);Tap(EKeys::E);break;
    case 17: At(-400,0);Tap(EKeys::E);break;
@@ -69,14 +75,18 @@ public:
    case 19: Check(P->State->Stage==2,TEXT("Reject incorrect dial"));Tap(EKeys::Q);break;
    case 20: case 21: case 22: case 23: case 24: Tap(EKeys::Gamepad_FaceButton_Left);break;
    case 25: Check(P->Dial==6,TEXT("Dial"));Tap(EKeys::E);break;
-   case 26: if(FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"))){PC->ConsoleCommand(TEXT("Shot"));}Check(P->State->Stage==3,TEXT("Timed encounter"));if(Route==1){Next+=10;break;} Step=28;return false;
-   case 27: Check(P->Panel==5,TEXT("Timeout"));Tap(EKeys::Enter);Step=18;Route=2;return false;
-   case 28: At(1210,0);Tap(EKeys::E);break;
-   case 29: Check(P->Panel==6,TEXT("Exit"));Tap(EKeys::Enter);break;
+   case 26: if(FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"))){PC->ConsoleCommand(TEXT("Shot"));}Check(P->State->Stage==3,TEXT("Timed encounter"));if(Route==1){Next+=0.1f;Step=40;return false;} Step=28;return false;
+   case 40: PC->SetControlRotation(FRotator(-8,180,0));Next+=0.3f;Step=41;return false;
+   case 41: if(FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"))){PC->ConsoleCommand(TEXT("Shot"));}Next+=9.5f;Step=27;return false;
+   case 27: Check(P->Panel==5&&!P->DeathReason.IsEmpty(),TEXT("Death"));if(FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"))){PC->ConsoleCommand(TEXT("Shot"));}Next+=0.3f;Step=43;return false;
+   case 43: Tap(EKeys::Enter);Step=18;Route=2;return false;
+   case 28: Check(!P->Stalker->IsHidden(),TEXT("Pursuer visible"));At(1210,0);Tap(EKeys::E);break;
+   case 29: Check(P->Panel==6,TEXT("Exit"));if(FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"))){PC->ConsoleCommand(TEXT("Shot"));}Next+=0.3f;Step=42;return false;
+   case 42: Tap(EKeys::Enter);Step=29;break;
    case 30:
     if(!Route){Route=1;Step=0;return false;}
     P->SlotPrefix.Empty();
-    for(const TCHAR* Slot:{TEXT("HSII_auto"),TEXT("HSII_manual")})
+    for(const TCHAR* Slot:{TEXT("HSII_auto"),TEXT("HSII_manual"),TEXT("HSII_settings")})
      UGameplayStatics::DeleteGameInSlot(Prefix+Slot,0);
     return true;
   }

@@ -1,27 +1,28 @@
 # HS of Death II | Unreal 5.9 local development
 
 ## Current build
-Run Play_Game.bat or Unreal/Builds/CornerShopOptimized/Windows/HSII.exe. Keep the Windows directory intact. This is a Development build. Saved games are under the corresponding Windows/HSII/Saved directory. Keep your prior save directories when switching builds.
+Run Play_Game.bat. It launches Unreal/Builds/CornerShopV2/Windows/HSII.exe and falls back to CornerShopOptimized. Keep the Windows directory intact. This is a Development build. Saved games are under the corresponding Windows/HSII/Saved directory. Keep your prior save directories when switching builds.
 
-The Unreal source is Unreal/HSII.uproject. The application uses /Engine/Maps/Entry and creates the shop at runtime. Choose Play to see it. The active editor on this PC still has an older module loaded. Close and save that session before running Open_Editor.bat to build the latest module. Archive.uproject.template is an inactive historical import probe. Never use it to launch the game.
+The Unreal source is Unreal/HSII.uproject. The application uses /Engine/Maps/Entry and creates the shop at runtime. Choose Play to see it. The editor module and VRM4U were rebuilt on 2026-12-13 after the editor was closed. Open_Editor.bat opens the current source. Archive.uproject.template is an inactive historical import probe. Never use it to launch the game.
 
 ## The corner shop
 This is a non-canonical gameplay experiment. The existing opening line, counting motif, library artwork, audio and corner-shop setting anchor the prototype. The chimes, machinery, keeper dialogue, two outcomes and placeholder figures are temporary. Nothing replaces the RenPy scenes.
 
-Press Enter twice. Inspect the blue card on the left counter with E and speak to the keeper opposite. Type HIDE and press Enter to withhold the evidence, or share it for a longer escape window. Ring the chimes behind the starting position in the order 4, 0, 6. Enter the machine room, rotate the dial to 6 with Q and confirm with E. Go around the outer end of either bank of pipes to reach the exit and press E. Let the timer expire to try the checkpoint.
+Press Enter twice. Inspect the blue card on the left counter with E. A crumpled receipt on the floor by the left shelves is optional and changes the ending text. Speak to the keeper opposite and choose 1 (show the card, longer escape and a slower pursuer), 2 (hide it) or 3 (ask about the chimes, once). Ring the chimes behind the starting position in the order 4, 0, 6. Enter the machine room, rotate the dial to 6 with Q and confirm with E. A figure follows you from the door. It moves faster if you hid the card or turned your torch off. Reach the exit and press E before it or the timer catches you. Death returns you to the last checkpoint. Escape pauses.
 
 | Action | Keyboard | Controller |
 |---|---|---|
 | Move and look | WASD and mouse | Sticks |
 | Run | Hold Shift | Hold left stick button |
 | Interact | E or Enter | A |
-| Rotate or conceal | Q for dial, type HIDE for keeper | X |
+| Rotate dial | Q | X |
+| Dialogue choice | 1 / 2 / 3, or Up/Down and Enter | D-pad and A |
 | Light | F | Y |
-| Evidence | I | View |
+| Inventory | I | View |
 | Manual save and load | F5 and F9 | Keyboard only |
-| Menu or back | Escape | B |
-| Menu settings | S | Y |
-| In settings | Enter quality, F steady lights, V volume, T captions | A, X, Y, RB |
+| Pause or back | Escape | B |
+| Settings | S from menu or pause | Y |
+| In settings | Up/Down select, Left/Right or Enter change, Esc saves | D-pad, A, B |
 
 ## Provenance and safety
 Git base 6f369a3 contains the nine VRoid sources and 82 PNGs. The two original sequel checkouts were copied and compared with SHA-256 before migration. The backups and manifests are in D:/UnrealProjects/HSII-backup-20261213. The first game is separate. The local migration branch is migration/ue59. The GitHub connector reported public visibility and pull-only access. No merge or visibility change was made.

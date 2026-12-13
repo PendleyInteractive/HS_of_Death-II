@@ -1,4 +1,4 @@
-param([string]$Build='CornerShopOptimized',[string]$Series='Replay',[int[]]$Heights=@(1080,1440,2160),[ValidateRange(50,100)][int]$ScreenPercentage=100)
+param([string]$Build='CornerShopV2',[string]$Series='Replay',[int[]]$Heights=@(1080,1440,2160),[ValidateRange(50,100)][int]$ScreenPercentage=100)
 $ErrorActionPreference='Stop'
 $base=Join-Path $PSScriptRoot "Unreal\Builds\$Build\Windows\HSII"
 $exe=Join-Path $base 'Binaries\Win64\HSII.exe'

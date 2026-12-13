@@ -14,6 +14,20 @@ public:
  UPROPERTY(BlueprintReadOnly) int32 Trust=0;
  UPROPERTY() int32 Chimes=0;
  UPROPERTY() FVector Position=FVector(0,0,100);
+ UPROPERTY() bool Receipt=false;
+ UPROPERTY() bool Asked=false;
+};
+// Player options persist separately from story checkpoints.
+UCLASS()
+class UShopSettings : public USaveGame {
+ GENERATED_BODY()
+public:
+ UPROPERTY() float Volume=0.75f;
+ UPROPERTY() bool Subtitles=true;
+ UPROPERTY() bool Steady=false;
+ UPROPERTY() float Sensitivity=1.f;
+ UPROPERTY() bool InvertY=false;
+ UPROPERTY() float CaptionScale=1.f;
 };
 UCLASS()
 class AShopPawn : public ACharacter {
@@ -26,24 +40,30 @@ public:
  UPROPERTY() TObjectPtr<class USpotLightComponent> Torch;
  UPROPERTY() TObjectPtr<class UPointLightComponent> Light;
  UPROPERTY() TObjectPtr<AActor> Door;
+ UPROPERTY() TObjectPtr<AActor> Stalker;
+ UPROPERTY() TObjectPtr<AActor> ReceiptProp;
  UPROPERTY() TObjectPtr<class UTexture2D> Cover;
- FString Prompt,Message,Typed,SlotPrefix;
- int32 Panel=1, Dial=0;
- float Timer=0,Notice=0;
+ FString Prompt,Message,Typed,SlotPrefix,DeathReason;
+ // 0 play, 1 menu, 2 opening, 3 settings, 4 keeper, 5 death, 6 ending, 7 evidence, 8 pause, 9 inspect
+ int32 Panel=1, Dial=0, Row=0, Choice=0, SettingsReturn=1;
+ float Timer=0,Notice=0,StalkerCue=0;
  bool Steady=false;
  float Phase=0, FootTime=0;
  UPROPERTY() TArray<TObjectPtr<class UStaticMeshComponent>> Parts;
  UPROPERTY() TObjectPtr<class UAudioComponent> Footsteps;
  TArray<FVector> Rest;
- bool Subtitles=true;
+ bool Subtitles=true, InvertY=false;
  FString Caption;
- float CaptionTime=0;
+ float CaptionTime=0, CaptionScale=1.f, Sensitivity=1.f;
  float Volume=0.75f, NextNoise=12.f;
  UPROPERTY() TObjectPtr<class USoundAttenuation> Spatial;
  UPROPERTY() TMap<FName,TObjectPtr<class USoundBase>> Sounds;
  void Cue(FName Name, FVector Where, float Pitch=1.f);
  void Save(const FString& Slot);
  void Load(const FString& Slot);
+ void SaveSettings();
+ void LoadSettings();
+ void Die(const FString& Reason);
 };
 UCLASS()
 class AShopHUD : public AHUD {

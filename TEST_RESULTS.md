@@ -38,6 +38,26 @@ Station changes use scripted positioning. The route does not establish unobstruc
 
 Current editor rebuild, final PIE automation, full physical controls, interactive settings, transition soak, audio listening, VRM conversion and visual character checks, long-run memory and streaming validation, and Shipping sign-off remain outstanding.
 
+## Gameplay pass and VRM4U on 2026-12-13 (Claude Code, after the editor was closed)
+
+| Check | Result and evidence |
+|---|---|
+| VRM4U archive | Direct download. SHA256 48F6A29C...8BE matches the pin. Installed by Install_VRM4U.ps1. Plugin BuildId 61469031 equals the engine's. |
+| Editor build | HSIIEditor plus all VRM4U modules compiled. Deprecation warnings only. Evidence/Build5.txt |
+| Plugin load | All eight VRM4U modules load in UnrealEditor-Cmd. Evidence/Automation2/Editor.log |
+| Native rules | Pass, including new pursuer-speed, catch-range and dialogue-choice checks. Evidence/RunTests4.txt |
+| Blueprint compiler | 0 errors, 156 warnings. All new warnings are VRM4U API deprecations. A local patch removed VRM4U's self-test runner registration, which had logged the only error. |
+| Data validation | 699 assets. One error and 94 warnings, all in VRM4U's bundled /VRM4U/ sample content (RIG_VRoidSimple soft-references the missing /Engine/EngineMeshes/Humanoid). Run_Tests.bat now fails only on errors outside /VRM4U/. Evidence/DataValidation2.log |
+| Editor automation | Checkpoint, Progression and Route (33 s, PIE) succeeded. Evidence/Automation2/index.json |
+| Packaged Development | New archive Unreal/Builds/CornerShopV2 with a full cook. Evidence/Package8.txt. Two C++-only restages: Package9.txt and Package10.txt. |
+| Packaged route | HSII.Shop.Route succeeded at 1280x720 rendered offscreen, three times: Evidence/RenderedV2, RenderedV2b, RenderedV2c. |
+
+The route now also covers the numbered keeper dialogue (show, and ask then hide via D-pad), receipt pickup and inspection, pause, settings navigation from pause, the pursuer appearing, death by the pursuer and retry from checkpoint, and both endings.
+
+Reviewed screenshots: dialogue menu (RenderedV2/ScreenShot00006), death screen "It was right behind you" (RenderedV2b/ScreenShot00018), and the trusted ending with the receipt consequence line (RenderedV2b/ScreenShot00013). The pursuer is very dark. In RenderedV2c/ScreenShot00028 only its red eyes are visible beyond the player at the door.
+
+Limits: synthetic input, as before. Settings persistence across a full restart was not separately tested. The route saves the settings slot and then deletes it. The 1.5 s emergence delay was added after a capture showed the hide-branch pursuer reaching a player standing at the dial in under a second. Not yet profiled at 1080p, 1440p or 4K.
+
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.

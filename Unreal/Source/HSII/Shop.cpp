@@ -61,6 +61,7 @@ void AShopPawn::BeginPlay(){
    if(auto Sound=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Key))) Sounds.Add(FName(Key),Sound);
   }
  }
+ LoadSettings();
  Footsteps=NewObject<UAudioComponent>(this);
  Footsteps->SetupAttachment(GetRootComponent());
  Footsteps->bAutoActivate=false;
@@ -199,6 +200,32 @@ void AShopPawn::BeginPlay(){
  Detail({1335,0,245},{.12,1.4,.12},Ice);
  Detail({1336,53,110},{.1,.09,.46},Gold);
 
+ // Optional evidence: a receipt on the floor by the left shelves.
+ ReceiptProp=Box({-250,-560,2},{.16,.1,.01},Ivory,nullptr,false);
+ Detail({-250,-560,3},{.12,.012,.005},Ink);
+ // The presence that follows the player through the machine room. Hidden until the escape.
+ {
+  Stalker=GetWorld()->SpawnActor<AActor>();
+  auto Root=NewObject<USceneComponent>(Stalker);
+  Stalker->SetRootComponent(Root);
+  Root->RegisterComponent();
+  auto Limb=[&](FVector Pos,FVector Size,UMaterialInterface* Mat,UStaticMesh* Shape){
+   auto M=NewObject<UStaticMeshComponent>(Stalker);
+   M->SetupAttachment(Root);
+   M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+   M->SetCastShadow(false);
+   M->SetStaticMesh(Shape);M->SetMaterial(0,Mat);
+   M->SetRelativeLocation(Pos);M->SetRelativeScale3D(Size);M->RegisterComponent();
+  };
+  Limb({0,0,105},{.42,.42,2.1},Ink,Drum);
+  Limb({0,0,222},{.34,.3,.42},Ink,Ball);
+  for(int s:{-1,1}){
+   Limb({0,s*30.,120},{.12,.12,1.5},Ink,Drum);
+   Limb({18,s*7.,226},{.05,.05,.05},Red,Ball);
+  }
+  Stalker->SetActorLocation({420,0,0});
+  Stalker->SetActorHiddenInGame(true);
+ }
  for(int i=0;i<2;i++){
  auto A=GetWorld()->SpawnActor<AActor>();
  auto L=NewObject<UPointLightComponent>(A); A->SetRootComponent(L);
@@ -213,8 +240,26 @@ void AShopPawn::Save(const FString& Slot){
 void AShopPawn::Load(const FString& Slot){
  auto S=Cast<UShopSave>(UGameplayStatics::LoadGameFromSlot(SlotPrefix+Slot,0));
  if(!S){Message=TEXT("Slot unavailable"); Notice=2;return;}
- State=S; Panel=Dial=0; Timer=0;
+ State=S; Panel=Dial=0; Timer=0; DeathReason.Empty();
  SetActorLocation(S->Position,false,nullptr,ETeleportType::TeleportPhysics);
+ if(Stalker){Stalker->SetActorHiddenInGame(true);Stalker->SetActorLocation({420,0,0});}
+}
+void AShopPawn::SaveSettings(){
+ auto S=NewObject<UShopSettings>(this);
+ S->Volume=Volume;S->Subtitles=Subtitles;S->Steady=Steady;
+ S->Sensitivity=Sensitivity;S->InvertY=InvertY;S->CaptionScale=CaptionScale;
+ UGameplayStatics::SaveGameToSlot(S,SlotPrefix+TEXT("HSII_settings"),0);
+}
+void AShopPawn::LoadSettings(){
+ auto S=Cast<UShopSettings>(UGameplayStatics::LoadGameFromSlot(SlotPrefix+TEXT("HSII_settings"),0));
+ if(!S)return;
+ Volume=FMath::Clamp(S->Volume,0.f,1.f);Subtitles=S->Subtitles;Steady=S->Steady;
+ Sensitivity=FMath::Clamp(S->Sensitivity,.25f,2.f);InvertY=S->InvertY;CaptionScale=FMath::Clamp(S->CaptionScale,1.f,1.8f);
+}
+void AShopPawn::Die(const FString& Reason){
+ DeathReason=Reason;Panel=5;
+ if(Footsteps&&Footsteps->IsPlaying())Footsteps->Stop();
+ Cue(TEXT("heartbeat_fast"),GetActorLocation(),.7f);
 }
 void AShopPawn::Tick(float Dt){
  Super::Tick(Dt);
@@ -224,6 +269,9 @@ void AShopPawn::Tick(float Dt){
  bool Use=Hit(EKeys::E)||Hit(EKeys::Gamepad_FaceButton_Bottom)||Hit(EKeys::Enter);
  bool Back=Hit(EKeys::Escape)||Hit(EKeys::Gamepad_FaceButton_Right);
  bool Alt=Hit(EKeys::Gamepad_FaceButton_Left);
+ const bool Up=Hit(EKeys::Up)||Hit(EKeys::Gamepad_DPad_Up);
+ const bool Down=Hit(EKeys::Down)||Hit(EKeys::Gamepad_DPad_Down);
+ const int32 Side=(Hit(EKeys::Right)||Hit(EKeys::Gamepad_DPad_Right))?1:(Hit(EKeys::Left)||Hit(EKeys::Gamepad_DPad_Left))?-1:0;
  Notice-=Dt;
  CaptionTime-=Dt;
  const float Speed=GetVelocity().Size2D();
@@ -261,31 +309,68 @@ void AShopPawn::Tick(float Dt){
  const double DoorHeight=(State->Stage==2||State->Stage==3)?650.:135.;
  if(Door->GetActorLocation().Z!=DoorHeight)Door->SetActorLocation({400,0,DoorHeight});
  if(Panel==1){
- if(Use){State=NewObject<UShopSave>(this);SetActorLocation(State->Position);Panel=2;Dial=0;Timer=0;C->SetControlRotation(FRotator::ZeroRotator);}
+ if(Use){State=NewObject<UShopSave>(this);SetActorLocation(State->Position);Panel=2;Dial=0;Timer=0;DeathReason.Empty();C->SetControlRotation(FRotator::ZeroRotator);}
  else if(Hit(EKeys::C)||Alt)Load(TEXT("HSII_auto"));
- else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top))Panel=3;
+ else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top)){Panel=3;Row=0;SettingsReturn=1;}
  return;}
  if(Panel==7){if(Back||Use||Hit(EKeys::I)||Hit(EKeys::Gamepad_Special_Left))Panel=0;return;}
+ if(Panel==9){if(Back||Use)Panel=0;return;}
+ if(Panel==8){
+  if(Use)Panel=0;
+  else if(Hit(EKeys::S)||Hit(EKeys::Gamepad_FaceButton_Top)){Panel=3;Row=0;SettingsReturn=8;}
+  else if(Hit(EKeys::M)||Alt){if(State->Stage!=3)Save(TEXT("HSII_auto"));Panel=1;}
+  else if(Back)Panel=0;
+  return;}
  if(Panel==3){
+ // Rows: quality, steady lights, sound, captions, caption size, look sensitivity, invert look.
+ constexpr int32 Rows=7;
+ if(Up||Hit(EKeys::W))Row=(Row+Rows-1)%Rows;
+ if(Down||Hit(EKeys::S))Row=(Row+1)%Rows;
+ int32 Dir=Side;
+ if(!Dir&&(Use||Hit(EKeys::D)))Dir=1;
+ if(!Dir&&Hit(EKeys::A))Dir=-1;
+ // Direct shortcuts kept from the first prototype.
  if(Hit(EKeys::T)||Hit(EKeys::Gamepad_RightShoulder))Subtitles=!Subtitles;
- auto G=UGameUserSettings::GetGameUserSettings();
- if(Use){G->SetOverallScalabilityLevel((G->GetOverallScalabilityLevel()+1)%4);G->ApplySettings(false);}
  if(Alt||Hit(EKeys::F))Steady=!Steady;
  if(Hit(EKeys::V)||Hit(EKeys::Gamepad_FaceButton_Top))Volume=Volume>=1.f?0.f:Volume+0.25f;
- if(Back){Panel=1;}
+ if(Dir){
+  auto G=UGameUserSettings::GetGameUserSettings();
+  switch(Row){
+   case 0: G->SetOverallScalabilityLevel((G->GetOverallScalabilityLevel()+4+Dir)%4);G->ApplySettings(false);break;
+   case 1: Steady=!Steady;break;
+   case 2: Volume=FMath::Clamp(Volume+.25f*Dir,0.f,1.f);break;
+   case 3: Subtitles=!Subtitles;break;
+   case 4: CaptionScale=FMath::Clamp(CaptionScale+.4f*Dir,1.f,1.8f);break;
+   case 5: Sensitivity=FMath::Clamp(Sensitivity+.25f*Dir,.25f,2.f);break;
+   case 6: InvertY=!InvertY;break;
+  }
+ }
+ if(Back){SaveSettings();Panel=SettingsReturn;}
  return;}
  if(Panel==2||Panel==6){if(Use){Panel=Panel==2?0:1;if(!Panel)Save(TEXT("HSII_auto"));}return;}
  if(Panel==5){if(Use){Load(TEXT("HSII_auto"));} if(Back){Panel=1;} return;}
  if(Panel==4){
  if(Back){Panel=0;return;}
- for(int i=0;i<26;i++){FString Letter=FString::Chr(TCHAR('A'+i));if(Hit(FKey(FName(*Letter)))&&Typed.Len()<32)Typed+=Letter;}
- if(Hit(EKeys::BackSpace)&&Typed.Len())Typed.LeftChopInline(1);
- if(Hit(EKeys::Enter)||Hit(EKeys::Gamepad_FaceButton_Bottom)||Alt){
- State->Trust=(Alt||Typed.Contains(TEXT("HIDE")))?-1:1;
- State->Stage=4;Panel=0;Save(TEXT("HSII_auto"));
- Message=State->Trust>0?TEXT("Keeper: I can hold it back for longer."):TEXT("Keeper: Then you go alone.");Notice=4;}
+ const int32 Count=ShopRules::Choices(State->Asked);
+ Choice=FMath::Clamp(Choice,0,Count-1);
+ if(Up||Hit(EKeys::W))Choice=(Choice+Count-1)%Count;
+ if(Down||Hit(EKeys::S))Choice=(Choice+1)%Count;
+ int32 Pick=-1;
+ if(Hit(EKeys::One))Pick=0;
+ else if(Hit(EKeys::Two))Pick=1;
+ else if(Hit(EKeys::Three)&&Count==3)Pick=2;
+ else if(Use)Pick=Choice;
+ if(Pick==2){
+  State->Asked=true;Choice=0;
+  Message=TEXT("Keeper: They ring for whoever reads the card. Read it aloud, in order.");Notice=6;
+  Cue(TEXT("clock_chime"),FVector(-520,0,145),.7f);
+ }else if(Pick>=0){
+  State->Trust=ShopRules::Reply(Pick);
+  State->Stage=4;Panel=0;Choice=0;Save(TEXT("HSII_auto"));
+  Message=State->Trust>0?TEXT("Keeper: Show me. ... I can hold it back for longer."):TEXT("Keeper: Keep your secrets, then. You go alone.");Notice=4;
+ }
  return;}
- if(Back){Panel=1;return;}
+ if(Back){Panel=8;return;}
  NextNoise-=Dt;
  if(NextNoise<=0){
   const bool Close=State->Stage==3||FMath::RandBool();
@@ -296,13 +381,19 @@ void AShopPawn::Tick(float Dt){
  if(Hit(EKeys::F5)&&State->Stage!=3)Save(TEXT("HSII_manual"));
  if(Hit(EKeys::F9)){Load(TEXT("HSII_manual"));return;}
  if(Hit(EKeys::F)||Hit(EKeys::Gamepad_FaceButton_Top))Torch->ToggleVisibility();
- AddControllerYawInput(Axis(EKeys::MouseX)+Dt*100*Axis(EKeys::Gamepad_RightX));
- AddControllerPitchInput(-Axis(EKeys::MouseY)-Dt*75*Axis(EKeys::Gamepad_RightY));
+ AddControllerYawInput(Sensitivity*(Axis(EKeys::MouseX)+Dt*100*Axis(EKeys::Gamepad_RightX)));
+ AddControllerPitchInput((InvertY?1.f:-1.f)*Sensitivity*(Axis(EKeys::MouseY)+Dt*75*Axis(EKeys::Gamepad_RightY)));
  AddMovementInput(GetActorForwardVector(),C->IsInputKeyDown(EKeys::W)-C->IsInputKeyDown(EKeys::S)+Axis(EKeys::Gamepad_LeftY));
  AddMovementInput(GetActorRightVector(),C->IsInputKeyDown(EKeys::D)-C->IsInputKeyDown(EKeys::A)+Axis(EKeys::Gamepad_LeftX));
  auto Near=[this](double X,double Y){return FVector::Dist2D(GetActorLocation(),FVector(X,Y,0))<190;};
  Prompt=TEXT("Look left for the blue card");
  int32& Step=State->Stage;
+ if(ReceiptProp)ReceiptProp->SetActorHiddenInGame(State->Receipt);
+ if(Step!=3&&Stalker&&!Stalker->IsHidden())Stalker->SetActorHiddenInGame(true);
+ if(!State->Receipt&&Step!=3&&Near(-250,-560)){
+  Prompt=TEXT("E / A   Pick up crumpled receipt");
+  if(Use){State->Receipt=true;Panel=9;Cue(TEXT("click"),GetActorLocation());if(Step!=3)Save(TEXT("HSII_auto"));return;}
+ }
  if(Step==0&&Near(100,-460)){Prompt=TEXT("E / A   Inspect handwritten price card");if(Use){Step=1;Save(TEXT("HSII_auto"));}}
  else if(Step==1){
  Prompt=TEXT("Find the keeper opposite the counter");
@@ -327,11 +418,23 @@ void AShopPawn::Tick(float Dt){
  if(Near(820,0)){
  Prompt=FString::Printf(TEXT("Dial %d    Q / X rotate    E / A confirm"),Dial);
  if(Hit(EKeys::Q)||Alt){Dial=ShopRules::Rotate(Dial);Cue(TEXT("clock_tick_tock_01"),FVector(820,0,120));}
- if(Use){if(ShopRules::Unlock(Step,Dial)){Step=3;Notice=0;Cue(TEXT("heartbeat_fast"),GetActorLocation());Timer=ShopRules::Seconds(State->Trust);}
+ if(Use){if(ShopRules::Unlock(Step,Dial)){Step=3;Notice=0;Cue(TEXT("heartbeat_fast"),GetActorLocation());Timer=ShopRules::Seconds(State->Trust);
+  Stalker->SetActorLocation({420,0,0});Stalker->SetActorHiddenInGame(false);StalkerCue=0;}
  else {Message=TEXT("The room echoes the wrong number.");Notice=2;}}}}
  else if(Step==3){
  Timer-=Dt;Prompt=FString::Printf(TEXT("Reach the far exit!  %.1f"),Timer);
- if(ShopRules::Outcome(Timer,false,State->Trust)<0){Panel=5;return;}
+ if(ShopRules::Outcome(Timer,false,State->Trust)<0){Die(TEXT("The room closes around you."));return;}
+ // Adaptive pursuit: speed depends on the keeper's trust and on the torch.
+ Stalker->SetActorHiddenInGame(false);
+ FVector From=Stalker->GetActorLocation(), To=GetActorLocation();To.Z=0;
+ const FVector Dir=(To-From).GetSafeNormal2D();
+ // It stands in the doorway for a moment before it moves, giving the player a head start.
+ const bool Emerging=ShopRules::Seconds(State->Trust)-Timer<1.5f;
+ Stalker->SetActorLocationAndRotation(From+Dir*(Emerging?0.f:ShopRules::StalkerSpeed(State->Trust,Torch->IsVisible()))*Dt,Dir.Rotation());
+ const float Gap=FVector::Dist2D(Stalker->GetActorLocation(),GetActorLocation());
+ StalkerCue-=Dt;
+ if(StalkerCue<=0){Cue(Gap<350?TEXT("heartbeat_fast"):TEXT("whisper_behind"),Stalker->GetActorLocation()+FVector(0,0,150));StalkerCue=Gap<350?1.2f:2.6f;}
+ if(ShopRules::Caught(Gap)){Die(TEXT("It was right behind you."));return;}
  if(Near(1350,0)){Prompt=TEXT("E / A   Leave");if(Use)Panel=6;}}
  Light->SetIntensity(Step==3&&!Steady?800+650*FMath::Sin(GetWorld()->GetTimeSeconds()*3):1600);
 }
@@ -365,17 +468,47 @@ void AShopHUD::DrawHUD(){
  switch(P->Panel){
  case 1:T=TEXT("HS OF DEATH II    /    NON-CANON TEST\n\nEnter / A   New game     C / X   Continue     S / Y   Settings");break;
  case 2:T=TEXT("4:06     /     The corner shop\nThere is a corner shop forty-one doors from my flat.\n\nEnter / A   Enter shop");break;
- case 7:T=P->State->Stage?TEXT("EVIDENCE    /    BLUE CARD\nHandwritten in blue marker. The figures read 4:06."):TEXT("EVIDENCE    /    EMPTY"); T+=P->State->Trust>0?TEXT("\nYou showed the keeper the card."):P->State->Trust<0?TEXT("\nYou kept the card hidden."):TEXT(""); T+=TEXT("\nI   /   Enter     Close");break;
- case 3:T=FString::Printf(TEXT("Enter / A   Quality %d     F / X   Steady lights %s     Esc / B   Back\nV / Y   Sound %d%%     T / RB   Captions %s"),UGameUserSettings::GetGameUserSettings()->GetOverallScalabilityLevel(),P->Steady?TEXT("ON"):TEXT("OFF"),FMath::RoundToInt(P->Volume*100),P->Subtitles?TEXT("ON"):TEXT("OFF"));break;
- case 4:T=TEXT("Keeper: What did you find?\nType HIDE to conceal the card or describe it to share.\nEnter / A   Submit     X   Hide\n> ")+P->Typed;break;
- case 5:T=TEXT("The room closes.    Enter / A   Retry     Esc / B   Menu");break;
- case 6:T=ShopRules::Outcome(P->Timer,true,P->State->Trust)==2?TEXT("Two sets of footsteps outside.    Enter / A   Menu"):TEXT("Only your footsteps.    Enter / A   Menu");break;
- default:T+=TEXT("\nWASD / sticks   Move & look    F / Y   Light    F5 / F9   Save / load    Shift   Run    I   Evidence");
+ case 7:{
+  T=TEXT("INVENTORY  /  EVIDENCE");
+  if(P->State->Stage)T+=TEXT("\n-  Blue price card. Handwritten in blue marker. The figures read 4:06.");
+  if(P->State->Receipt)T+=TEXT("\n-  Crumpled receipt. One bottle of milk. Dated tomorrow.");
+  if(!P->State->Stage&&!P->State->Receipt)T+=TEXT("\n(empty)");
+  T+=P->State->Trust>0?TEXT("\nYou showed the keeper the card."):P->State->Trust<0?TEXT("\nYou kept the card hidden."):TEXT("");
+  T+=TEXT("\nI   /   Enter     Close");break;}
+ case 3:{
+  const auto G=UGameUserSettings::GetGameUserSettings();
+  static const TCHAR* Quality[]={TEXT("Low"),TEXT("Medium"),TEXT("High"),TEXT("Epic")};
+  const FString Rows[]={
+   FString::Printf(TEXT("Graphics quality     %s"),Quality[FMath::Clamp(G->GetOverallScalabilityLevel(),0,3)]),
+   FString::Printf(TEXT("Steady lights (no flicker)     %s"),P->Steady?TEXT("ON"):TEXT("OFF")),
+   FString::Printf(TEXT("Sound     %d%%"),FMath::RoundToInt(P->Volume*100)),
+   FString::Printf(TEXT("Captions     %s"),P->Subtitles?TEXT("ON"):TEXT("OFF")),
+   FString::Printf(TEXT("Caption size     %d%%"),FMath::RoundToInt(P->CaptionScale*100)),
+   FString::Printf(TEXT("Look sensitivity     %.2f"),P->Sensitivity),
+   FString::Printf(TEXT("Invert look     %s"),P->InvertY?TEXT("ON"):TEXT("OFF"))};
+  T=TEXT("SETTINGS     Up/Down select     Left/Right or Enter / A change     Esc / B save and back");
+  for(int i=0;i<7;++i)T+=FString::Printf(TEXT("\n%s %s"),i==P->Row?TEXT(">"):TEXT("  "),*Rows[i]);
+  break;}
+ case 4:{
+  T=TEXT("Keeper: You found something. What is it?");
+  const TCHAR* Lines[]={TEXT("Show the blue card."),TEXT("\"It's nothing.\" Keep it hidden."),TEXT("\"What are the chimes for?\"")};
+  for(int i=0;i<ShopRules::Choices(P->State->Asked);++i)T+=FString::Printf(TEXT("\n%s %d.  %s"),i==P->Choice?TEXT(">"):TEXT("  "),i+1,Lines[i]);
+  break;}
+ case 5:T=(P->DeathReason.IsEmpty()?FString(TEXT("The room closes.")):P->DeathReason)+TEXT("\n\nEnter / A   Retry from checkpoint     Esc / B   Menu");break;
+ case 6:
+  T=ShopRules::Outcome(P->Timer,true,P->State->Trust)==2?TEXT("Two sets of footsteps outside. The keeper kept their word."):TEXT("Only your footsteps. The shop door locks behind you.");
+  if(P->State->Receipt)T+=TEXT("\nIn your pocket, the receipt. Tomorrow's date. Your handwriting.");
+  T+=TEXT("\n\nENDING  /  NON-CANONICAL PROTOTYPE      Enter / A   Menu");break;
+ case 8:T=TEXT("PAUSED\n\nEnter / A   Resume     S / Y   Settings     M / X   Save and quit to menu");break;
+ case 9:T=TEXT("CRUMPLED RECEIPT\nOne bottle of milk, 4:06. The date is tomorrow's.\nThe signature is yours.\n\nE / Enter   Put it away");break;
+ default:T+=TEXT("\nWASD / sticks   Move & look    F / Y   Light    F5 / F9   Save / load    Shift   Run    I   Inventory    Esc   Pause");
  if(P->State->Stage)T+=TEXT("\nEvidence    Blue card   4:06");
  }
- if(P->CaptionTime>0&&P->Subtitles&&!P->Panel)DrawText(P->Caption,Paper,W*.38f,H*.1f,GEngine->GetMediumFont(),S*1.4f);
+ if(P->CaptionTime>0&&P->Subtitles&&!P->Panel)DrawText(P->Caption,Paper,W*.38f,H*.1f,GEngine->GetMediumFont(),S*1.4f*P->CaptionScale);
  if(P->Notice>0)T+=TEXT("\n")+P->Message;
- float Y=H-(P->Panel?212.f:148.f)*S;
+ int32 Lines=1;for(TCHAR Ch:T)if(Ch=='\n')++Lines;
+ float Y=H-FMath::Max(P->Panel?212.f:148.f,40.f+Lines*24.f)*S;
+ if(P->Panel==5)DrawRect(FLinearColor(.25f,0,0,.45f),0,0,W,H);
  DrawRect(FLinearColor(.005f,.009f,.012f,.88f),W*.045f,Y,W*.91f,H-Y-20*S);
  DrawRect(Accent,W*.045f,Y,3*S,H-Y-20*S);
  DrawText(T,FLinearColor(.93f,.85f,.7f),W*.07f,Y+17*S,GEngine->GetMediumFont(),1.32f*S);

@@ -13,5 +13,14 @@ int main(){
  int progress=ShopRules::Chime(ShopRules::Chime(ShopRules::Chime(0,a),b),c);
  if((progress==3)!=(a==4&&b==0&&c==6))return 6;
  }
+ // Pursuit is slower for a trusted player, faster in the dark, and catches only at close range.
+ if(!(ShopRules::StalkerSpeed(1,true)<ShopRules::StalkerSpeed(-1,true)))return 7;
+ if(!(ShopRules::StalkerSpeed(-1,true)<ShopRules::StalkerSpeed(-1,false)))return 8;
+ if(!ShopRules::Caught(50)||ShopRules::Caught(200))return 9;
+ // The fastest pursuer still loses to a running player (445 units/s).
+ if(ShopRules::StalkerSpeed(-1,false)>=445)return 10;
+ // Dialogue: asking about the chimes is a one-time extra choice that does not change trust.
+ if(ShopRules::Choices(false)!=3||ShopRules::Choices(true)!=2)return 11;
+ if(ShopRules::Reply(0)!=1||ShopRules::Reply(1)!=-1||ShopRules::Reply(2)!=0)return 12;
  return 0;
 }
