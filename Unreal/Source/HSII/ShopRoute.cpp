@@ -1,0 +1,95 @@
+#include "Shop.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#include "GameFramework/PlayerController.h"
+#include "Components/SpotLightComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "InputKeyEventArgs.h"
+#if WITH_EDITOR
+#include "Tests/AutomationEditorCommon.h"
+#endif
+
+// Dispatch real controller events on separate ticks. Warp only between stations.
+class FShopRoute final : public IAutomationLatentCommand {
+ FAutomationTestBase* Test;
+ double Deadline=FPlatformTime::Seconds()+90;
+ float Next=0;
+ int32 Step=0, Route=0;
+ FKey Held;
+ FString Prefix=FGuid::NewGuid().ToString()+TEXT("_");
+public:
+ explicit FShopRoute(FAutomationTestBase* InTest):Test(InTest){}
+ bool Update() override {
+  if(FPlatformTime::Seconds()>Deadline){
+   Test->AddError(FString::Printf(TEXT("Route timed out at step %d"),Step));return true;
+  }
+  UWorld* World=nullptr;
+  for(const auto& Context:GEngine->GetWorldContexts()){
+   if(Context.WorldType==EWorldType::PIE||Context.WorldType==EWorldType::Game){ World=Context.World(); break; }
+  }
+  if(!World||World->GetTimeSeconds()<Next)return false;
+  auto PC=World->GetFirstPlayerController();
+  auto P=PC?Cast<AShopPawn>(PC->GetPawn()):nullptr;
+  if(!P||!P->State)return false;
+  P->SlotPrefix=Prefix;
+  auto Send=[PC](FKey Key,EInputEvent Event){
+   PC->InputKey(FInputKeyEventArgs(nullptr,FInputDeviceId::CreateFromInternalId(0),Key,Event,FPlatformTime::Cycles64()));
+  };
+  Next=World->GetTimeSeconds()+0.12f;
+  if(Held.IsValid()){Send(Held,IE_Released);Held=FKey();return false;}
+  auto Tap=[&](FKey Key){Send(Key,IE_Pressed);Held=Key;};
+  auto At=[P](double X,double Y){P->SetActorLocation(FVector(X,Y,100),false,nullptr,ETeleportType::TeleportPhysics);};
+  auto Check=[&](bool Ok,const TCHAR* Label){
+   if(!Ok)Test->AddError(FString::Printf(TEXT("Branch %d step %d: %s"),Route,Step,Label));
+  };
+  switch(Step){
+   case 0: Check(P->Panel==1,TEXT("Main menu")); Tap(EKeys::Enter);break;
+   case 1: Check(P->Panel==2,TEXT("Opening")); Tap(EKeys::Gamepad_FaceButton_Bottom);break;
+   case 2: Check(P->Panel==0,TEXT("Exploration"));Tap(EKeys::W);Next+=0.5f;break;
+   case 3: Check(P->GetActorLocation().X>20,TEXT("Forward movement"));Tap(EKeys::F);break;
+   case 4: Check(!P->Torch->IsVisible(),TEXT("Torch off"));Tap(EKeys::F);break;
+   case 5: At(100,-320);Tap(EKeys::E);break;
+   case 6: Check(P->State->Stage==1,TEXT("Evidence"));Tap(EKeys::F5);break;
+   case 7: At(100,320);Tap(EKeys::F9);break;
+   case 8: Check(P->GetActorLocation().Y<0,TEXT("Manual load"));At(100,320);Tap(EKeys::E);break;
+   case 9: Check(P->Panel==4,TEXT("Talk"));Tap(Route?EKeys::H:EKeys::A);break;
+   case 10: if(Route)Tap(EKeys::I);break;
+   case 11: if(Route)Tap(EKeys::D);break;
+   case 12: if(Route)Tap(EKeys::E);break;
+   case 13: Tap(EKeys::Enter);break;
+   case 14: Check(P->State->Trust==(Route?-1:1),TEXT("Typed reply"));At(-400,0);Tap(EKeys::E);break;
+   case 15: Check(P->State->Chimes==0,TEXT("Wrong order"));At(-400,360);Tap(EKeys::E);break;
+   case 16: At(-400,-360);Tap(EKeys::E);break;
+   case 17: At(-400,0);Tap(EKeys::E);break;
+   case 18: Check(P->State->Stage==2&&P->Door->GetActorLocation().Z>500,TEXT("Door open"));At(690,0);Tap(EKeys::E);break;
+   case 19: Check(P->State->Stage==2,TEXT("Reject incorrect dial"));Tap(EKeys::Q);break;
+   case 20: case 21: case 22: case 23: case 24: Tap(EKeys::Gamepad_FaceButton_Left);break;
+   case 25: Check(P->Dial==6,TEXT("Dial"));Tap(EKeys::E);break;
+   case 26: Check(P->State->Stage==3,TEXT("Timed encounter"));if(Route==1){Next+=10;break;} Step=28;return false;
+   case 27: Check(P->Panel==5,TEXT("Timeout"));Tap(EKeys::Enter);Step=18;Route=2;return false;
+   case 28: At(1210,0);Tap(EKeys::E);break;
+   case 29: Check(P->Panel==6,TEXT("Exit"));Tap(EKeys::Enter);break;
+   case 30:
+    if(!Route){Route=1;Step=0;return false;}
+    P->SlotPrefix.Empty();
+    for(const TCHAR* Slot:{TEXT("HSII_auto"),TEXT("HSII_manual")})
+     UGameplayStatics::DeleteGameInSlot(Prefix+Slot,0);
+    return true;
+  }
+  ++Step;return false;
+ }
+};
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FShopPlayTest,"HSII.Shop.Route",EAutomationTestFlags::EditorContext|EAutomationTestFlags::ClientContext|EAutomationTestFlags::EngineFilter)
+bool FShopPlayTest::RunTest(const FString&){
+#if WITH_EDITOR
+ if(GIsEditor){ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));}
+#endif
+ ADD_LATENT_AUTOMATION_COMMAND(FShopRoute(this));
+#if WITH_EDITOR
+ if(GIsEditor){ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());}
+#endif
+ return true;
+}
+#endif

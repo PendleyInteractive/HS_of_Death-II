@@ -83,10 +83,10 @@ void AShopPawn::BeginPlay(){
 }
 void AShopPawn::Save(const FString& Slot){
  State->Position=GetActorLocation();
- Message=UGameplayStatics::SaveGameToSlot(State,Slot,0)?TEXT("Saved"):TEXT("Save failed"); Notice=2;
+ Message=UGameplayStatics::SaveGameToSlot(State,SlotPrefix+Slot,0)?TEXT("Saved"):TEXT("Save failed"); Notice=2;
 }
 void AShopPawn::Load(const FString& Slot){
- auto S=Cast<UShopSave>(UGameplayStatics::LoadGameFromSlot(Slot,0));
+ auto S=Cast<UShopSave>(UGameplayStatics::LoadGameFromSlot(SlotPrefix+Slot,0));
  if(!S){Message=TEXT("Slot unavailable"); Notice=2;return;}
  State=S; Panel=Dial=0; Timer=0;
  SetActorLocation(S->Position,false,nullptr,ETeleportType::TeleportPhysics);

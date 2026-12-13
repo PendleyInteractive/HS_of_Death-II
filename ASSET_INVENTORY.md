@@ -275,3 +275,6 @@ hs_shots\shot049.png
 hs_shots\shot050.png
 hs_shots\shot051.png
 ~~~
+
+## Verified Unreal imports
+The Python import commandlet loaded 187 assets and wrote the same number of .uasset files in Unreal/Content/Archive. The vroid_export subtree holds 82 character textures. The game subtree holds 16 images, 48 GUI textures and 41 audio assets. The 51 hs_shots reference images remain in LocalSources. The nine editable characters remain .vroid sources. None has a verified VRM conversion. Do not interpret texture imports as skeletal meshes.

@@ -26,7 +26,7 @@ public:
  UPROPERTY() TObjectPtr<class USpotLightComponent> Torch;
  UPROPERTY() TObjectPtr<class UPointLightComponent> Light;
  UPROPERTY() TObjectPtr<AActor> Door;
- FString Prompt,Message,Typed;
+ FString Prompt,Message,Typed,SlotPrefix;
  int32 Panel=1, Dial=0;
  float Timer=0,Notice=0;
  bool Steady=false;
