@@ -14,7 +14,23 @@
 
 ## SSD build | 2026-12-13
 
-- Packaged rendering logged a virtual shadow map non-Nanite marking queue overflow. Profile the timed encounter before release. Room views show a bright landing door and sparse props.
+- Fixed 2026-12-14: the virtual shadow map non-Nanite marking queue overflow. Basic shapes and Blender props are now Nanite, and the warning count is 0 in the editor and packaged runs (TEST_RESULTS.md). Room views still show a bright landing door and sparse props.
 - Sound assets are loaded by name. The automated runs are muted. Listen manually before judging audio direction, volume and looping.
 - The Epic launcher may still select the D: installation. Use Open_Editor.bat from the active SSD directory. The copied installation was not registered globally.
 - GitHub connector has pull-only permissions and the SSH host alias github-games failed to resolve. Keep the migration commits local until authenticated write access is restored.
+
+## 2026-12-14
+
+- The television screen (event 11) reads almost white when the torch is pointed straight at it. The mirror figure (event 13) is small in the glass. Narrowing the capture FOV would enlarge it.
+- The mirror is a scene capture with Lumen, rendered every frame only while the player is in the bathroom. Its cost is not yet profiled on its own.
+- Fab: the Claude in Chrome extension reported no connected browser for the whole session. No Fab or MetaHuman asset was browsed, downloaded or added to the cart. MetaHumans from Fab also need the Epic launcher or Fab plugin, signed in as the user, to download into the project.
+- LocalSources/VRM is still empty. The nine VRoid exports are needed before any character conversion.
+
+## Upscalers, assets and graphics | 2026-12-14
+
+- DLSS Frame Generation and Reflex (Streamline) and FSR Frame Interpolation crash UE 5.9 at D3D12 viewport creation, in editor and standalone. They are disabled in HSII.uproject (Streamline) and removed from the ported FSR plugin. NVIDIA's package targets UE 5.9 Preview 2 and FSR officially supports up to 5.8: a vendor blocker until 5.9 builds ship. DLSS and FSR upscaling work.
+- The DLSS plugin is a beta ("should not be used in shipping titles") and no NGX application ID is set. The plugins are not in Git (EULA); Tools/install_upscalers.py reinstalls them from the downloads.
+- The NGX SDK adjusted the access list of C:\ProgramData\NVIDIA\NGX\models on first run. That is NVIDIA's own behaviour.
+- Git LFS: Content/Env/PropsPH is about 1.2 GB (embedded 2K textures). That exceeds GitHub's free LFS storage; pushing needs more LFS quota, or the prop textures re-imported at 1K.
+- The 4K House17 profiles ran while another process held about 9 GB of VRAM (baseline 10.9 GB). Their hitch counts are not representative. Rerun with the GPU otherwise idle.
+- Synthesized whispers and effects were never listened to. SAPI text-to-speech voices need a licensing review before distribution.

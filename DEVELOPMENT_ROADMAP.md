@@ -15,6 +15,9 @@
 - [x] 2026-12-13: Added a playable flat (bedroom, hall, kitchen, living room) with a phone call, failing hall light, an apparition that vanishes in torchlight and a television that switches on by itself. Added the street of forty-one doors, the school library with the photograph, and a locked shop door until the photograph is found. All five original backgrounds are used: opening, street card, library card and menu, photograph, ending. Fixed the instanced-mesh material flag.
 
 ## Resume next
+- [x] 2026-12-14: Audio2 redesign, FSR 4.1 / DLSS 4.5 upscaling with in-game selection, mouse in every menu, photographed and lived-in house (two Poly Haven CC0 sets, table lamps, moonlight, filmic grade). See TEST_RESULTS.md.
+- [ ] AA graphics pass continued: curtains, crown moulding, wall grime and water-stain decals, door and window depth, dust motes; then re-profile 4K on an idle GPU and reduce PropsPH texture size.
+- [ ] Re-enable DLSS Frame Generation / FSR Frame Interpolation when 5.9-compatible vendor builds exist.
 - [x] Capture the street and library geometry after the arrival card fades (packaged screenshots). The bedroom window now frames the street art. House scares added and route-checked: a figure in the living-room corner while the TV is on (gone when looked at), the kitchen chair pulled out behind your back, and breathing in the bedroom after the apparition. The library shelves now show their books.
 - [ ] MANUAL (user): VRoid Studio 2.16.0 is installed at %LOCALAPPDATA%\Programs\VRoidStudio. It has no command-line export, and this session has no desktop control. VRoid Studio must open each original from vroid_export and use Export as VRM. Save Ace.vrm, Daniel.vrm, Emma.vrm, Jeremy.vrm, John.vrm, Sam.vrm, Sandra.vrm, Victor.vrm and Willow.vrm into LocalSources/VRM without saving changes to the originals. Preserve author and licensing metadata. Select the VRM version supported by the verified importer. Then run Unreal/import_vrm.py through UnrealEditor-Cmd (-run=pythonscript). It imports each file into /Game/Characters/<Name> with lit MToon materials. The script is written but untested, because no .vrm exists yet.
 - [ ] Test one copy first. Compare materials, hair, eyes, clothing, face morphs and proportions with the source. Then repeat for all nine. Set up blinking, speech and licensed retargeted locomotion and interaction clips.
@@ -30,6 +33,8 @@
 - [x] Rebuild HSIIEditor with local compiler processes. Export the radio with Blender and load it into Unreal with five slots.
 - [x] Both editor automation runs passed the new nightmare chapters and hunter crossing.
 - [x] Inspect all 28 room views and verify both packaged routes. See TEST_RESULTS.md.
-- [ ] Validate pathing around furniture and stairs through continuous movement. Check audio by listening. Build out mirror, television, falling picture and changing-door events.
+- [x] 2026-12-14: Mirror, television, falling picture and changing-door events built, route-tested and screenshot-reviewed. Director avoids its last three events. Blender figure replaces the primitive ghost. VSM overflow fixed with Nanite shapes and props.
+- [ ] Validate pathing around furniture and stairs through continuous movement. Check audio by listening.
+- [ ] Fab/MetaHuman: browse the free channels once the Chrome extension connects. Add only licensed free assets. Put any required paid asset in the cart for review, never purchase.
 - [ ] Verify nine VRM 1.0 exports, skin and animation in editor. No model exports were present during migration. The updated importer prefers SSSProfile, falling back to glTF.
 - [ ] Profile the updated house, finish graphics and accessibility checks and validate Shipping before distribution.

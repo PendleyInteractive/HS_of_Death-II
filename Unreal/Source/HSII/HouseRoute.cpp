@@ -1,10 +1,12 @@
 #include "Shop.h"
+#include "Sound/SoundBase.h"
 #include "ShopRules.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "GameFramework/PlayerController.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -21,7 +23,7 @@ class FHouseRoute final : public IAutomationLatentCommand {
  double Deadline=FPlatformTime::Seconds()+480;
  float Next=0, Mark=0, SaveSanity=0;
  int32 Survey=0,Passage=0;
- int32 Step=0, Sub=0, Count=0;
+ int32 Step=0, Sub=0, Count=0, LoggedStep=-1, LoggedSub=-1;
  const bool Capture=FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"));
  FKey Held;
  double ReleaseAt=0;
@@ -57,6 +59,7 @@ public:
    PC->SetControlRotation((Target-(At+FVector(0,0,64))).Rotation());
   };
   auto Item=[&](const TCHAR* Id)->const FHouseItem*{return P->Items.FindByPredicate([Id](const FHouseItem& I){return I.Id==Id;});};
+  if(Step!=LoggedStep||Sub!=LoggedSub){UE_LOG(LogTemp,Display,TEXT("HSII route step %d.%d"),Step,Sub);LoggedStep=Step;LoggedSub=Sub;}
   switch(Step){
    case 0: Check(P->Panel==1,TEXT("Main menu"));Tap(EKeys::Enter);break;
    case 1: Check(P->Panel==2&&P->State->House,TEXT("House opening card"));Shot();Tap(EKeys::Enter);break;
@@ -106,6 +109,9 @@ public:
     P->HuntPath.Reset();
     Check(P->Panel==0,TEXT("Playing"));Check(P->Rooms.Num()==14&&P->HDoors.Num()==10&&P->Items.Num()==8&&P->Candles.Num()==3,TEXT("House built"));
     Check(P->RoomAt(P->GetActorLocation())==10,TEXT("Wakes in the bedroom"));
+    // Only the sequel's own sounds: every cue resolved from /Game/Audio2, with variants for the common ones.
+    Check(P->Variants.Num()>=18&&P->Variants.FindRef(TEXT("footsteps_slow")).Num()>=3,TEXT("New sound set loaded"));
+    for(const TObjectPtr<USoundBase>& S:P->AllSounds)Check(S&&S->GetPathName().StartsWith(TEXT("/Game/Audio2/")),TEXT("No first-game sound"));
     P->Torch->SetVisibility(false);
     P->DirectorOn=false;Mark=P->State->Sanity;Next+=2.f;break;
    case 3:
@@ -153,21 +159,34 @@ public:
     SaveSanity=P->State->Sanity;Sub=0;Count=P->ScareCount;
     StandLook(420,250,FVector(420,HY-200,120));break;
    case 18:{
-    // Every director event, in the lit living room facing the open hall.
-    if(Sub==11){
-     Check(P->Events>=11,TEXT("Director events fired"));
+    // Every director event, in the lit living room facing the open hall, then the mirror upstairs.
+    if(Sub==18){
+     Check(P->Events>=16,TEXT("Director events fired"));
      Check(P->State->DeadBulbs>>3&1,TEXT("Bulb blew"));
      Check(P->ScareCount>Count,TEXT("Lunge scare"));
-     P->State->Power=true;break;
+     P->ResetEvents();P->State->Power=true;break;
     }
     const float Before=P->State->Sanity;
+    const bool Fire=Sub<=15;
     if(Sub==6)P->State->Power=true;
-    P->DirectorEvent(Sub);
-    if(Sub==2)Check(P->HDoors[2].Target==0.f||P->LastEvent==2,TEXT("Slam"));
-    if(Sub==6)Check(!P->State->Power,TEXT("Fuse event cuts power"));
-    if(Sub==7){Check(!P->Peeker->IsHidden()||P->State->Sanity<Before,TEXT("Peek"));Shot();}
-    if(Sub==8){Next+=.15f;Shot();}
-    Check(P->State->Sanity<=Before,FString::Printf(TEXT("Event %d unsettles"),Sub));
+    if(Sub==11)StandLook(520,330,FVector(821,HY+330,100));
+    if(Sub==12){Check(P->HouseTvScreen&&!P->HouseTvScreen->IsHidden()&&P->HouseTvLight->Intensity>0,TEXT("Television switched on"));Shot();}
+    if(Sub==13){Check(P->FrameFall.Num()==3&&P->FrameFall[1]>=0,TEXT("Hall picture falling"));StandLook(-300,-60,P->FrameRest[1].GetLocation()-FVector(0,0,120));}
+    if(Sub==14){Check(P->FrameFall[1]>=1&&P->Frames[1]->GetActorLocation().Z<100,TEXT("Hall picture on the floor"));Shot();}
+    if(Sub==15){Check(P->DoorPlug&&!P->DoorPlug->IsHidden()&&P->HDoors[4].Leaf->IsHidden(),TEXT("Study doorway gone"));
+     StandLook(-450,300,FVector(-300,HY+300,450));}
+    if(Sub==16){Check(P->MirrorFigure&&!P->MirrorFigure->IsHidden(),TEXT("Figure behind you in the mirror"));
+     StandLook(-450,300,P->MirrorAt);Next+=.2f;}
+    if(Sub==17){Check(P->MirrorSeen&&P->MirrorCam->bCaptureEveryFrame,TEXT("Mirror seen and capturing"));Shot();}
+    if(Fire){
+     P->DirectorEvent(Sub==15?13:Sub);
+     if(Sub==2)Check(P->HDoors[2].Target==0.f||P->LastEvent==2,TEXT("Slam"));
+     if(Sub==4)Check(P->Caption.StartsWith(TEXT("[Whisper: \"")),TEXT("The whisper speaks a line"));
+     if(Sub==6)Check(!P->State->Power,TEXT("Fuse event cuts power"));
+     if(Sub==7){Check(!P->Peeker->IsHidden()||P->State->Sanity<Before,TEXT("Peek"));Shot();}
+     if(Sub==8){Next+=.15f;Shot();}
+     Check(P->State->Sanity<=Before,FString::Printf(TEXT("Event %d unsettles"),Sub));
+    }
     ++Sub;Next+=.5f;return false;}
    case 19:
     // A hunt: sanity low, the director on. Hide in the bedroom wardrobe before it arrives.

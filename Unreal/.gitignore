@@ -10,3 +10,10 @@
 /Content/Archive/game/
 /Content/Archive/VRM/
 /Plugins/VRM4U/
+# Vendor upscalers: installed by Tools/install_upscalers.py, not redistributed in the repo.
+/Plugins/FSR/
+/Plugins/DLSS/
+/Plugins/StreamlineCore/
+/Plugins/StreamlineDLSSG/
+/Plugins/StreamlineReflex/
+/Plugins/StreamlineNGXCommon/

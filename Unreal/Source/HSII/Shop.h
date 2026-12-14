@@ -50,12 +50,22 @@ public:
  UPROPERTY() float Sensitivity=1.f;
  UPROPERTY() bool InvertY=false;
  UPROPERTY() float CaptionScale=1.f;
+ // 0 Auto, 1 TSR, 2 DLSS, 3 FSR. FrameGen: 0 off, else generated frames per rendered frame (1..3).
+ UPROPERTY() int32 Upscaler=0;
+ UPROPERTY() int32 FrameGen=0;
 };
 // THE HOUSE: plain data for rooms, doors, items and hiding places (owned by AShopPawn).
-struct FHouseRoom { FString Name; FBox Box, Box2=FBox(ForceInit); class UPointLightComponent* Lamp=nullptr; FVector Switch; float Flicker=0; };
+struct FHouseRoom {
+ FString Name; FBox Box, Box2=FBox(ForceInit); class UPointLightComponent* Lamp=nullptr; FVector Switch; float Flicker=0;
+ // Table and desk lamps on the same switch: their bulbs, and shades that glow while lit.
+ TArray<class UPointLightComponent*> Extra; TArray<class UMaterialInstanceDynamic*> Shades;
+ void SetOn(bool On);
+};
 struct FHouseDoor { AActor* Leaf=nullptr; FVector Hinge; float Closed=0, Swing=90, Open=0, Target=0, Speed=4; };
 struct FHouseItem { FString Id, Name; FVector Pos; AActor* Actor=nullptr; int32 Kind=0; }; // 0 pills, 1 battery, 2 key item
 struct FHideSpot { FVector Enter, Inside; float Yaw=0; };
+// A clickable menu area drawn by the HUD last frame: a click acts as Key; Row (if set) is the row or choice it selects.
+struct FMenuHit { FBox2D Box; FKey Key; int32 Row=-1; };
 UCLASS()
 class AShopPawn : public ACharacter {
  GENERATED_BODY()
@@ -139,6 +149,31 @@ public:
  float Volume=0.75f, NextNoise=12.f;
  UPROPERTY() TObjectPtr<class USoundAttenuation> Spatial;
  UPROPERTY() TMap<FName,TObjectPtr<class USoundBase>> Sounds;
+ // Every variant of every cue, kept alive here; Variants indexes them by cue.
+ UPROPERTY() TArray<TObjectPtr<class USoundBase>> AllSounds;
+ TMap<FName,TArray<class USoundBase*>> Variants;
+ // The thing speaks. Moods: ambient, haunt, spot, approach, hidden, survived, death. Never the same line twice running.
+ void Whisper(const TCHAR* Mood,FVector Where);
+ TMap<FString,int32> LastLine;
+ float WhisperClock=0;
+ bool WasChasing=false;
+ int32 ViewportY=0;
+ // Mouse in menus (HUD fills MenuHits each frame for MenuHitsPanel).
+ // Lamp shade materials switched with their rooms (FHouseRoom::Shades): held here so they are not collected.
+ UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> LampShades;
+ TArray<FMenuHit> MenuHits; int32 MenuHitsPanel=-1; bool MenuCursor=false; FVector2D LastMouse=FVector2D(-1,-1);
+ // Automation: a mouse position (and optional click) used for one frame instead of the real cursor.
+ FVector2D TestMouse; bool TestMouseSet=false, TestClick=false;
+ const FMenuHit* FindMenuHit(FKey Key,int32 HitRow=-1) const {
+  for(const FMenuHit& M:MenuHits)if(M.Key==Key&&M.Row==HitRow)return &M;
+  return nullptr;
+ }
+ // Upscaling and frame generation (Settings rows 7 and 8). The vendor plugins are optional: what the
+ // machine supports is probed at run time through reflection and console variables.
+ int32 Upscaler=0, FrameGen=0;
+ FString UpscalerActive, FrameGenActive;
+ bool UpscalerDirty=true;
+ void ApplyUpscaler();
  void Cue(FName Name, FVector Where, float Pitch=1.f);
  void Save(const FString& Slot);
  void Load(const FString& Slot);
@@ -176,8 +211,33 @@ public:
  void StartHouse();
  void ApplyHouse();
  void TickHouse(float Dt,class APlayerController* C,bool Use);
- // Director events: 0 knock, 1 footsteps, 2 slam, 3 flicker, 4 whisper, 5 bulb, 6 fuse, 7 peek, 8 lunge.
+ // Director events: 0 knock, 1 footsteps, 2 slam, 3 flicker, 4 whisper, 5 bulb, 6 fuse, 7 peek, 8 lunge,
+ // 9 kitchen radio, 10 wall crawl, 11 television, 12 falling picture, 13 mirror figure, 14 the study door becomes wall.
  void DirectorEvent(int32 Kind);
+ // Picks the next event from the tier pool without repeating any of the last three.
+ int32 PickEvent(int32 Tier);
+ TArray<int32> Recent;
+ // 11: the living-room television switches itself on.
+ UPROPERTY() TObjectPtr<AActor> HouseTvScreen;
+ UPROPERTY() TObjectPtr<class UPointLightComponent> HouseTvLight;
+ float HouseTvClock=0;
+ // 12: framed pictures that come off the wall. FrameFall: <0 hanging, 0..1 falling, >=1 on the floor.
+ UPROPERTY() TArray<TObjectPtr<AActor>> Frames;
+ TArray<FTransform> FrameRest;
+ TArray<float> FrameFall;
+ TArray<double> FrameFloor;
+ // 13: the bathroom mirror is a live scene capture. A figure stands behind you only in the reflection.
+ UPROPERTY() TObjectPtr<class USceneCaptureComponent2D> MirrorCam;
+ UPROPERTY() TObjectPtr<AActor> MirrorFigure;
+ UPROPERTY() TObjectPtr<class UPointLightComponent> MirrorGlow;
+ FVector MirrorAt=FVector::ZeroVector;
+ float MirrorClock=0;
+ bool MirrorSeen=false;
+ // 14: the study doorway is plastered over while you are not looking, and comes back later.
+ UPROPERTY() TObjectPtr<AActor> DoorPlug;
+ float DoorGone=0;
+ void ResetEvents();
+ void TickEvents(float Dt,const FVector& Eye,const FVector& Gaze);
  TArray<FVector> HuntPath;
  int32 HuntDestination=-1;
  float HuntStep=0;

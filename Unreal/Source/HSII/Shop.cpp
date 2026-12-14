@@ -29,6 +29,13 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Engine/GameViewportClient.h"
+#include "Sound/SoundWave.h"
+#include "HAL/IConsoleManager.h"
+#include "RHI.h"
+#include "UObject/UnrealType.h"
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl,HSII,"HSII");
 AShopMode::AShopMode(){ DefaultPawnClass=AShopPawn::StaticClass(); HUDClass=AShopHUD::StaticClass(); }
 AShopPawn::AShopPawn(){
@@ -52,6 +59,17 @@ AShopPawn::AShopPawn(){
  PP.bOverride_VignetteIntensity=true; PP.VignetteIntensity=.55f;
  PP.bOverride_SceneFringeIntensity=true; PP.SceneFringeIntensity=.35f;
  PP.bOverride_BloomIntensity=true; PP.BloomIntensity=.7f;
+ // Photographic finish for the scanned surfaces: firmer contact shadows, a touch of contrast, and higher
+ // Lumen gather and reflection quality so worn wood and tile pick up the lamps.
+ PP.bOverride_AmbientOcclusionIntensity=true; PP.AmbientOcclusionIntensity=.75f;
+ PP.bOverride_AmbientOcclusionRadius=true; PP.AmbientOcclusionRadius=120.f;
+ PP.bOverride_ColorContrast=true; PP.ColorContrast=FVector4(1.08,1.08,1.08,1);
+ // Filmic split: cool, slightly desaturated shadows, warm highlights.
+ PP.bOverride_ColorGainShadows=true; PP.ColorGainShadows=FVector4(.9,.96,1.1,1);
+ PP.bOverride_ColorSaturationShadows=true; PP.ColorSaturationShadows=FVector4(.85,.85,.85,1);
+ PP.bOverride_ColorGainHighlights=true; PP.ColorGainHighlights=FVector4(1.06,1.,.9,1);
+ PP.bOverride_LumenFinalGatherQuality=true; PP.LumenFinalGatherQuality=2.f;
+ PP.bOverride_LumenReflectionQuality=true; PP.LumenReflectionQuality=2.f;
  GetCharacterMovement()->MaxWalkSpeed=250;
 }
 void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
@@ -74,8 +92,9 @@ void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
  else if(Name==TEXT("stinger_braam"))Caption=TEXT("[A low blare]");
  else Caption=TEXT("[Click]");
  CaptionTime=1.5f;
- if(auto Sound=Sounds.Find(Name); Sound && Volume>0)
-  UGameplayStatics::PlaySoundAtLocation(this,Sound->Get(),Where,Volume,Pitch,0.f,Spatial);
+ const auto* Set=Variants.Find(Name);
+ if(Set&&Set->Num()&&Volume>0)
+  UGameplayStatics::PlaySoundAtLocation(this,(*Set)[FMath::RandRange(0,Set->Num()-1)],Where,Volume,Pitch,0.f,Spatial);
 }
 void AShopPawn::BuildControls(){
  Controls=NewObject<UInputMappingContext>(this,TEXT("IMC_Shop"));
@@ -106,12 +125,31 @@ void AShopPawn::BeginPlay(){
  for(const TCHAR* Key:{TEXT("footsteps_normal"),TEXT("clock_chime"),TEXT("knock_three"),TEXT("door_open_creaky"),TEXT("heartbeat_fast"),TEXT("whisper_behind"),TEXT("clock_tick_tock_01"),
   TEXT("cellphone_ring"),TEXT("static_burst"),TEXT("door_close"),TEXT("chair_squeaky"),TEXT("breathing"),TEXT("stinger_slam"),TEXT("whisper_found"),
   TEXT("footsteps_slow"),TEXT("heartbeat_slow"),TEXT("thud_01"),TEXT("glass_break_01"),TEXT("stinger_braam")}){
-  const FString Path=FString(TEXT("/Game/Archive/game/audio/sfx/"))+Key;
-  if(FPackageName::DoesPackageExist(Path)){
-   if(auto Sound=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Key))) Sounds.Add(FName(Key),Sound);
+  // HS of Death II uses only its own sounds (Tools/audio/make_sounds.py -> /Game/Audio2), never the first game's.
+  // Each cue may have variants h2_<cue>_0.._5; Cue picks one at random.
+  for(int32 V=0;V<6;++V){
+   const FString Name=FString::Printf(TEXT("h2_%s_%d"),Key,V),Path=TEXT("/Game/Audio2/")+Name;
+   if(!FPackageName::DoesPackageExist(Path))break;
+   if(auto Sound=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Name))){
+    if(!Sounds.Contains(FName(Key)))Sounds.Add(FName(Key),Sound);
+    Variants.FindOrAdd(FName(Key)).Add(Sound);AllSounds.Add(Sound);
+   }
   }
  }
  LoadSettings();
+ // Test overrides: -Upscaler=Auto|TSR|DLSS|FSR and -FrameGen=0..3 (not saved).
+ if(FString U;FParse::Value(FCommandLine::Get(),TEXT("Upscaler="),U)){
+  const TCHAR* Names[]={TEXT("Auto"),TEXT("TSR"),TEXT("DLSS"),TEXT("FSR")};
+  for(int32 i=0;i<4;++i)if(U.Equals(Names[i],ESearchCase::IgnoreCase))Upscaler=i;
+ }
+ if(int32 F=0;FParse::Value(FCommandLine::Get(),TEXT("FrameGen="),F))FrameGen=FMath::Clamp(F,0,3);
+ // Uncapped, the CPU races a saturated GPU and blocks on its queue in 0.1-0.7 s stalls (Evidence/House14Q*).
+ // A 120 fps limit with VSync removed every frame over 50 ms (Evidence/House14Cap1080). Packaged builds only.
+ if(!GIsEditor){
+  if(auto G=UGameUserSettings::GetGameUserSettings();G&&G->GetFrameRateLimit()<=0.f){
+   G->SetFrameRateLimit(120.f);G->SetVSyncEnabled(true);G->ApplyNonResolutionSettings();G->SaveSettings();
+  }
+ }
  Footsteps=NewObject<UAudioComponent>(this);
  Footsteps->SetupAttachment(GetRootComponent());
  Footsteps->bAutoActivate=false;
@@ -125,9 +163,13 @@ void AShopPawn::BeginPlay(){
  FlatArt=Art(TEXT("Apartment2Inside_Night"));
  State=NewObject<UShopSave>(this);
  SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
- auto Cube=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
- auto Ball=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
- auto Drum=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+ // Nanite copies of the basic shapes (Unreal/nanite_shapes.py) keep hundreds of scaled boxes out of the
+ // virtual shadow map's non-Nanite marking queue. The engine shapes remain the fallback.
+ auto Shape=[](const TCHAR* Name){
+  UStaticMesh* M=LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Env/Shapes/SM_%s.SM_%s"),Name,Name));
+  return M?M:LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Engine/BasicShapes/%s.%s"),Name,Name));
+ };
+ auto Cube=Shape(TEXT("Cube")),Ball=Shape(TEXT("Sphere")),Drum=Shape(TEXT("Cylinder"));
  auto Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Shop/M_Shop.M_Shop"));
  if(!Base||!Cube||!Ball||!Drum){UE_LOG(LogTemp,Error,TEXT("Shop geometry missing"));return;}
  auto Paint=[&](FLinearColor Color,float Rough=.6f,float Glow=0.f){
@@ -153,7 +195,7 @@ void AShopPawn::BeginPlay(){
   return Mat;
  };
  auto Wall=Surface(TEXT("Wallpaper"),{.55,.7,.65},170), Floor=Surface(TEXT("Tiles"),{.45,.47,.47},160,.6f);
- auto Steel=Paint({.045,.055,.06},.35f),Wood=Surface(TEXT("Wood"),{1,1,1},120);
+ auto Steel=Paint({.045,.055,.06},.35f),Wood=Surface(TEXT("PHPlanks"),{.95,.82,.7},90); // scanned worn wood (Poly Haven, CC0)
  auto Ivory=Paint({.68,.61,.42}),Rust=Paint({.33,.06,.024},.43f);
  auto Gold=Paint({.91,.47,.12},.4f,.18f),Ink=Paint({.012,.018,.026});
  auto Blue=Paint({.04,.38,.9},.4f,1.2f),Ice=Paint({.6,.95,1},.4f,4);
@@ -287,6 +329,9 @@ void AShopPawn::BeginPlay(){
  ReceiptProp=Box({-250,-560,2},{.16,.1,.01},Ivory,nullptr,false);
  Detail({-250,-560,3},{.12,.012,.005},Ink);
  // A tall faceless figure with two red eyes. Used for the shop pursuer and the apparition at home.
+ UStaticMesh* Wraith=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Env/Figures/SM_Wraith.SM_Wraith"));
+ // Grey-black, slightly wet skin that catches the torch.
+ UMaterialInterface* Gaunt=Paint({.045,.042,.04},.32f);
  auto Figure=[&](FVector Where){
   auto F=GetWorld()->SpawnActor<AActor>();
   auto Root=NewObject<USceneComponent>(F);
@@ -300,11 +345,21 @@ void AShopPawn::BeginPlay(){
    M->SetStaticMesh(Shape);M->SetMaterial(0,Mat);
    M->SetRelativeLocation(Pos);M->SetRelativeScale3D(Size);M->RegisterComponent();
   };
-  Limb({0,0,105},{.42,.42,2.1},Ink,Drum);
-  Limb({0,0,222},{.34,.3,.42},Ink,Ball);
-  for(int s:{-1,1}){
-   Limb({0,s*30.,120},{.12,.12,1.5},Ink,Drum);
-   Limb({18,s*7.,226},{.05,.05,.05},Red,Ball);
+  // The Blender-modelled figure (Tools/blender/wraith.py), or the primitive stand-in if it is missing.
+  if(Wraith){
+   auto M=NewObject<UStaticMeshComponent>(F);
+   M->SetupAttachment(Root);M->SetCollisionEnabled(ECollisionEnabled::NoCollision);M->SetCastShadow(false);
+   M->SetStaticMesh(Wraith);
+   const auto& Slots=Wraith->GetStaticMaterials();
+   for(int32 i=0;i<Slots.Num();++i)M->SetMaterial(i,Slots[i].MaterialSlotName.ToString().StartsWith(TEXT("Eye"))?Red:Gaunt);
+   M->RegisterComponent();
+  }else{
+   Limb({0,0,105},{.42,.42,2.1},Ink,Drum);
+   Limb({0,0,222},{.34,.3,.42},Ink,Ball);
+   for(int s:{-1,1}){
+    Limb({0,s*30.,120},{.12,.12,1.5},Ink,Drum);
+    Limb({18,s*7.,226},{.05,.05,.05},Red,Ball);
+   }
   }
   F->SetActorLocation(Where);
   F->SetActorHiddenInGame(true);
@@ -321,7 +376,9 @@ void AShopPawn::BeginPlay(){
   auto A=GetWorld()->SpawnActor<AActor>();
   auto L=NewObject<UPointLightComponent>(A); A->SetRootComponent(L);
   L->SetWorldLocation(Pos);L->SetLightColor(Color);L->SetIntensity(Intensity);L->SetAttenuationRadius(Radius);
- L->SetCastShadows(true);L->SetVolumetricScatteringIntensity(.6f);L->RegisterComponent();
+ L->SetCastShadows(true);L->SetVolumetricScatteringIntensity(.6f);
+  L->ContactShadowLength=.04f; // small things sit on their tables
+  L->RegisterComponent();
   return L;
  };
  // Axis-aligned wall from its centre and footprint (x length, y length), 300 high.
@@ -333,7 +390,7 @@ void AShopPawn::BeginPlay(){
   Mat->SetTextureParameterValue(TEXT("Art"),Tex);Mat->SetScalarParameterValue(TEXT("Dim"),Dim);
   return Mat;
  };
- auto Plaster=Surface(TEXT("Plaster"),{.8,.77,.72},300),Carpet=Surface(TEXT("Carpet"),{1,1,1},180),Tile=Surface(TEXT("Tiles"),{.8,.82,.8},120,.7f);
+ auto Plaster=Surface(TEXT("PHPlaster"),{.86,.84,.8},260),Carpet=Surface(TEXT("PHCarpet"),{1,1,1},200),Tile=Surface(TEXT("PHWallTile"),{1,1,1},150);
  auto Sheet=Paint({.12,.3,.18}),Purple=Paint({.16,.07,.12}),Screen=Paint({.05,.1,.16},.2f,.8f);
  auto Navy=Paint({.03,.07,.2},.55f),Asphalt=Surface(TEXT("Concrete"),{.3,.3,.32},400),Brick=Surface(TEXT("Brick"),{.9,.85,.8},110);
 
@@ -350,18 +407,25 @@ void AShopPawn::BeginPlay(){
  Box({950,5650,-9},{5,5,.2},Tile);
  // Furniture modelled in Blender (Tools/blender/flat_props.py, imported to /Game/Env/Flat). Origins sit on the
  // floor, facing +X. Material slots are named for a finish and mapped to the game's own paints here.
- auto Slate=Paint({.035,.04,.05},.6f),Fabric=Surface(TEXT("Fabric"),{.3,.36,.5},60),Linen=Surface(TEXT("Fabric"),{1.7,1.65,1.5},60),DarkWood=Surface(TEXT("Wood"),{.45,.4,.38},120);
+ auto Slate=Paint({.035,.04,.05},.6f),Fabric=Surface(TEXT("PHFabric"),{.55,.6,.75},70),Linen=Surface(TEXT("PHFabric"),{1.3,1.27,1.2},70),DarkWood=Surface(TEXT("PHPlanks"),{.42,.34,.3},90);
+ // Stained enamel for the bath, basin and mugs: scanned plaster grime under a glossy white.
+ auto Enamel=Surface(TEXT("PHPlaster"),{1.15,1.12,1.05},110,.35f);
  auto Finish=[&](const FString& Slot)->UMaterialInterface*{
   if(Slot.StartsWith(TEXT("DarkWood")))return DarkWood; if(Slot.StartsWith(TEXT("Wood")))return Wood;
   if(Slot.StartsWith(TEXT("Fabric")))return Fabric; if(Slot.StartsWith(TEXT("Linen")))return Linen;
   if(Slot.StartsWith(TEXT("Metal")))return Steel; if(Slot.StartsWith(TEXT("Glass")))return Ink;
-  if(Slot.StartsWith(TEXT("Screen")))return Screen; if(Slot.StartsWith(TEXT("Ceramic")))return Ivory;
+  if(Slot.StartsWith(TEXT("Screen")))return Screen; if(Slot.StartsWith(TEXT("Ceramic")))return Enamel;
   if(Slot.StartsWith(TEXT("Door")))return Rust; if(Slot.StartsWith(TEXT("Lamp")))return Gold;
   if(Slot.StartsWith(TEXT("Roof")))return Slate; if(Slot.StartsWith(TEXT("Wall")))return Brick;
   return Plaster;
  };
  auto Prop=[&](const TCHAR* Name,FVector Pos,float Yaw,FVector Scale=FVector(1),bool Solid=true,const TMap<FString,UMaterialInterface*>& Over={})->AActor*{
-  UStaticMesh* Mesh=LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Env/Props/%s.%s"),Name,Name));
+  // Photographed Poly Haven furniture (Unreal/import_polyhaven.py) replaces the modelled prop of the same name
+  // and keeps its own scanned materials; Over still applies by slot name.
+  const FString PH=FString::Printf(TEXT("/Game/Env/PropsPH/%s"),Name);
+  UStaticMesh* Mesh=FPackageName::DoesPackageExist(PH)?LoadObject<UStaticMesh>(nullptr,*(PH+TEXT(".")+Name)):nullptr;
+  const bool Scanned=Mesh!=nullptr;
+  if(!Mesh)Mesh=LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Env/Props/%s.%s"),Name,Name));
   if(!Mesh){UE_LOG(LogTemp,Warning,TEXT("HSII: prop %s missing"),Name);return nullptr;}
   auto A=GetWorld()->SpawnActor<AActor>();
   auto M=NewObject<UStaticMeshComponent>(A);A->SetRootComponent(M);
@@ -371,7 +435,7 @@ void AShopPawn::BeginPlay(){
    const FString Slot=Slots[i].MaterialSlotName.ToString();
    UMaterialInterface* Mat=nullptr;
    for(const auto& O:Over)if(Slot.StartsWith(O.Key))Mat=O.Value;
-   M->SetMaterial(i,Mat?Mat:Finish(Slot));
+   if(Mat||!Scanned)M->SetMaterial(i,Mat?Mat:Finish(Slot));
   }
   if(!Solid){M->SetCollisionEnabled(ECollisionEnabled::NoCollision);M->SetCastShadow(false);}
   M->SetRelativeLocationAndRotation(Pos,FRotator(0,Yaw,0));M->SetRelativeScale3D(Scale);M->RegisterComponent();
@@ -500,10 +564,16 @@ void AShopPawn::BeginPlay(){
  {
  const double HY=HouseY;
  auto V=[HY](double X,double Y,double Z){return FVector(X,HY+Y,Z);};
- auto PaperG=Surface(TEXT("Wallpaper"),{.95,.85,.7},170),PaperU=Surface(TEXT("Wallpaper"),{.7,.78,.95},170);
- auto HPlaster=Surface(TEXT("Plaster"),{.85,.83,.79},300),Boards=Surface(TEXT("FloorBoards"),{1,1,1},260);
- auto Rug=Surface(TEXT("Carpet"),{1.3,.75,.6},200),HTiles=Surface(TEXT("Tiles"),{.9,.95,.95},110,.7f);
- auto Cellar=Surface(TEXT("Concrete"),{.39,.45,.46},300,.38f),CellarWall=Surface(TEXT("Brick"),{.44,.42,.36},110,.72f);
+ // The second Poly Haven set (Unreal/import_polyhaven.py) dresses the house as lived in; without it the modelled props stay.
+ const bool Lived=FPackageName::DoesPackageExist(TEXT("/Game/Env/PropsPH/SM_CRT"));
+ // Photographed 2K surfaces (Poly Haven, CC0): warm taupe paint downstairs, faded beige upstairs.
+ auto PaperG=Surface(TEXT("PHPaint"),{.74,.66,.58},260),PaperU=Surface(TEXT("PHBeige"),{.86,.82,.76},240);
+ auto Parquet=Surface(TEXT("PHParquet"),{.8,.72,.66},180),Laminate=Surface(TEXT("PHLaminate"),{.85,.8,.74},200);
+ auto WhiteTile=Surface(TEXT("PHWhiteTile"),{.92,.92,.9},120,.6f),KitchenTile=Surface(TEXT("PHKitchenTile"),{.9,.88,.84},150);
+ auto RugRed=Surface(TEXT("PHCarpet"),{.75,.25,.2},120),RugBlue=Surface(TEXT("PHCarpet"),{.3,.36,.55},120);
+ auto HPlaster=Surface(TEXT("PHPlaster"),{.88,.87,.84},260),Boards=Surface(TEXT("PHFloor"),{1,1,1},220);
+ auto Rug=Surface(TEXT("PHCarpet"),{1,1,1},200),HTiles=Surface(TEXT("PHTile"),{1,1,1},170);
+ auto Cellar=Surface(TEXT("PHConcrete"),{.85,.85,.85},300),CellarWall=Surface(TEXT("PHCellarWall"),{.8,.8,.78},260);
  // A wall from (X0,Y0) to (X1,Y1) in local coordinates, 20 thick, H tall from Z.
  auto Seg=[&](double X0,double Y0,double X1,double Y1,double Z,UMaterialInterface* M,double H=320.){
   const double LX=FMath::Abs(X1-X0),LY=FMath::Abs(Y1-Y0);
@@ -534,13 +604,22 @@ void AShopPawn::BeginPlay(){
  Slab(-850,850,-600,600,-340,20,Cellar);
  Slab(-850,100,-600,600,0,20,Boards);Slab(640,850,-600,600,0,20,Boards);
  Slab(100,640,-420,600,0,20,Boards);Slab(100,640,-600,-580,0,20,Boards);
- Slab(-850,-300,100,600,.6,.6,HTiles); // kitchen tiles
+ Slab(-850,-300,100,600,.6,.6,KitchenTile); // kitchen tiles
+ Slab(-300,850,100,600,.6,.6,Parquet); // dining and living room parquet
  for(double Top:{330.,340.}){
   UMaterialInterface* M=Top<335?static_cast<UMaterialInterface*>(HPlaster):Boards;
   Slab(-850,290,-600,600,Top,10,M);Slab(290,850,-100,600,Top,10,M);Slab(290,850,-600,-300,Top,10,M);
  }
  Slab(-850,850,-600,600,680,20,HPlaster);
- Slab(200,850,100,600,340.6,.6,Rug);Slab(-300,200,100,600,340.6,.6,Rug);Slab(-850,-300,100,600,340.6,.6,HTiles);
+ Slab(200,850,100,600,340.6,.6,Rug);Slab(-300,200,100,600,340.6,.6,Rug);Slab(-850,-300,100,600,340.6,.6,KitchenTile);
+ Slab(-850,0,-600,-100,340.6,.6,Laminate); // office
+ // Tiled to shoulder height in the bathroom (lower under its window), a splashback over the kitchen counter.
+ auto Tiles=[&](double X0,double Y0,double X1,double Y1,double Z,double H){
+  HouseActors.Add(Box(V((X0+X1)/2,(Y0+Y1)/2,Z+H/2),{FMath::Max(FMath::Abs(X1-X0),1.)/100,FMath::Max(FMath::Abs(Y1-Y0),1.)/100,H/100},WhiteTile,nullptr,false));
+ };
+ Tiles(-840,110,-839,590,340,150);Tiles(-840,589,-660,590,340,150);Tiles(-490,589,-310,590,340,150);Tiles(-660,589,-490,590,340,36);
+ Tiles(-311,110,-310,590,340,150);Tiles(-840,111,-625,110,340,150);Tiles(-525,111,-310,110,340,150);
+ Tiles(-840,589,-310,590,90,60);
  // Ground floor walls.
  WallX(-600,-850,850,0,PaperG,{});WallX(600,-850,850,0,PaperG,{});WallY(-850,-600,600,0,PaperG,{});WallY(850,-600,600,0,PaperG,{});
  WallX(100,-850,850,0,PaperG,{-575,-50,525});WallX(-100,-850,0,0,PaperG,{-625,-200});
@@ -630,6 +709,14 @@ void AShopPawn::BeginPlay(){
  auto Window=[&](double X,double Y,double Z,float Yaw){
   const FVector In=FRotator(0,Yaw,0).Vector();
   if(AActor* A=Prop(TEXT("SM_Window"),V(X,Y,Z)+In*6,Yaw,{1,1.35f,.85f},true,{{TEXT("Glass"),NightPane}}))HouseActors.Add(A);
+  // Moonlight: a cold, dim spot just inside the glass, angled down into the room so the haze shows its beam.
+  auto Holder=GetWorld()->SpawnActor<AActor>();
+  auto Moon=NewObject<USpotLightComponent>(Holder);Holder->SetRootComponent(Moon);
+  Moon->SetWorldLocationAndRotation(V(X,Y,Z)+In*25+FVector(0,0,185),FRotator(-38,Yaw,0));
+  Moon->SetLightColor(FLinearColor(.5f,.62f,1.f));Moon->SetIntensity(380);Moon->SetAttenuationRadius(900);
+  Moon->SetInnerConeAngle(18);Moon->SetOuterConeAngle(44);Moon->SetSourceRadius(40);
+  Moon->SetCastShadows(true);Moon->SetVolumetricScatteringIntensity(3.f);Moon->RegisterComponent();
+  HouseActors.Add(Holder);
  };
  Window(700,590,38,-90);Window(-80,-590,38,90);Window(700,590,378,-90);Window(-575,590,378,-90);Window(-425,-590,378,90);Window(-840,350,38,0);
  // Furniture, ground floor.
@@ -638,30 +725,153 @@ void AShopPawn::BeginPlay(){
  Put(TEXT("SM_Kitchen"),V(-575,561,0),-90);Put(TEXT("SM_Fridge"),V(-345,560,0),-90);
  Put(TEXT("SM_Table"),V(-575,320,0),0);Put(TEXT("SM_Chair"),V(-660,320,0),0);Put(TEXT("SM_Chair"),V(-490,320,0),180);
  Put(TEXT("SM_Table"),V(-50,350,0),90);Put(TEXT("SM_Chair"),V(-50,265,0),90);Put(TEXT("SM_Chair"),V(-50,435,0),-90);
- HouseActors.Add(Box(V(-50,588,170),{.9,.02,.6},Picture(HomeArt,.35f),nullptr,false));
- Put(TEXT("SM_Sofa"),V(525,540,0),-90);Put(TEXT("SM_TV"),V(820,330,0),180);Put(TEXT("SM_Table"),V(525,330,0),0,{.7f,.6f,.55f});
+ // Framed pictures that can come off the wall (director event 12). Each faces into the room (-y).
+ auto Frame=[&](FVector At,FVector Size,UMaterialInterface* Mat,double FloorZ){
+  AActor* A=Box(At,Size,Mat,nullptr,false);
+  // Dark moulding behind the print, carried with it when it falls.
+  Box(At+FVector(0,2,0),Size+FVector(.06,.005,.06),Ink,nullptr,false)->AttachToActor(A,FAttachmentTransformRules::KeepWorldTransform);
+  HouseActors.Add(A);Frames.Add(A);FrameRest.Add(A->GetActorTransform());FrameFall.Add(-1);FrameFloor.Add(FloorZ);
+ };
+ Frame(V(-50,588,170),{.9,.02,.6},Picture(HomeArt,.35f),0);
+ Put(TEXT("SM_Sofa"),V(525,540,0),-90);
+ if(Lived){
+  Put(TEXT("SM_TVConsole"),V(815,330,0),180);Put(TEXT("SM_CRT"),V(812,330,80),180);
+  Put(TEXT("SM_CoffeeTable"),V(525,330,0),90);
+  HouseActors.Add(Box(V(525,330,1.2),{2.6,1.8,.012},RugRed,nullptr,false));
+ }else{Put(TEXT("SM_TV"),V(820,330,0),180);Put(TEXT("SM_Table"),V(525,330,0),0,{.7f,.6f,.55f});}
  Put(TEXT("SM_Landline"),V(650,80,0),-90);
- HouseActors.Add(Box(V(-300,88,170),{.8,.02,.5},Picture(FlatArt,.3f),nullptr,false));
+ // Photographed decor (only when imported; Put skips a missing prop).
+ if(FPackageName::DoesPackageExist(TEXT("/Game/Env/PropsPH/SM_GrandfatherClock"))){
+  Put(TEXT("SM_GrandfatherClock"),V(330,572,0),-90);
+  Put(TEXT("SM_SideTable"),V(680,560,0),-90);
+  Put(TEXT("SM_WallClock"),V(-450,592,200),-90,FVector(1),false);
+  Put(TEXT("SM_RockingChair"),V(-560,-390,0),40);
+  Put(TEXT("SM_Nightstand"),V(790,488,340),180);
+  Put(TEXT("SM_Nightstand"),V(-245,385,340),0);
+  Put(TEXT("SM_Cabinet"),V(-650,-572,340),90);
+  if(!Lived)for(const FVector& At:{V(680,560,55),V(790,488,402),V(-245,385,402)})Put(TEXT("SM_OilLamp"),At,0,FVector(1),false);
+ }
+ Frame(V(-300,88,170),{.8,.02,.5},Picture(FlatArt,.3f),0);
+ Frame(V(-230,88,510),{.6,.02,.8},Picture(KitchenArt,.25f),340);
+ // A lived-in house (second Poly Haven set): lamps on the rooms' switches, and the clutter of people living here.
+ if(Lived){
+  // A lamp lit with room Room: a warm, shadowed pool around it, and a shade that glows while it is on.
+  auto TableLamp=[&](int32 Room,FVector At,const TCHAR* LampMesh=TEXT("SM_TableLamp"),FVector Bulb=FVector(0,0,46),float Yaw=0){
+   // Only the modelled table lamp has a "Shade" slot; desk lamps light without one.
+   const bool HasShade=FCString::Strcmp(LampMesh,TEXT("SM_TableLamp"))==0;
+   UMaterialInstanceDynamic* Shade=HasShade?Paint({.85f,.72f,.52f},.9f,0.f):nullptr;
+   if(Shade)LampShades.Add(Shade);
+   if(AActor* A=Prop(LampMesh,At,Yaw,FVector(1),false,Shade?TMap<FString,UMaterialInterface*>{{TEXT("Shade"),Shade}}:TMap<FString,UMaterialInterface*>{}))HouseActors.Add(A);
+   auto L=Lamp(At+Bulb,FLinearColor(1,.62,.34),260,520);L->SetVolumetricScatteringIntensity(1.6f);L->SetSourceRadius(6);
+   L->SetVisibility(false);
+   if(Rooms.IsValidIndex(Room)){Rooms[Room].Extra.Add(L);if(Shade)Rooms[Room].Shades.Add(Shade);}
+  };
+  auto Bit=[&](const TCHAR* Name,FVector At,float Yaw){Put(Name,At,Yaw,FVector(1),false);};
+  // Room indices: 0 hall, 1 kitchen, 2 dining, 3 living, 4 utility, 5 study, 6 stairwell,
+  // 7 landing, 8 bathroom, 9 child's room, 10 bedroom, 11 office, 12 box room, 13 basement.
+  // Living room: the set on its console under three pictures, a lamp by the sofa, an armchair turned to the screen.
+  TableLamp(3,V(680,560,55));
+  Bit(TEXT("SM_Vase"),V(815,282,80),180);Bit(TEXT("SM_PhotoStand1"),V(818,385,80),200);
+  Bit(TEXT("SM_FrameFancy"),V(838,330,150),180);Bit(TEXT("SM_Frame3"),V(838,190,140),180);Bit(TEXT("SM_Frame3"),V(838,470,140),180);
+  Put(TEXT("SM_ArmChair"),V(300,250,0),25);Put(TEXT("SM_Plant1"),V(805,560,0),0);
+  // Dining room: a sideboard with the good china, a plant in the corner.
+  Put(TEXT("SM_Dresser"),V(-259,480,0),0);Bit(TEXT("SM_TeaSet"),V(-259,480,118),0);
+  Put(TEXT("SM_Plant2"),V(150,555,0),0);Bit(TEXT("SM_PhotoStand2"),V(-60,365,76),-70);
+  // Kitchen: kettle, chopping board and microwave on the counter, fruit on the table, rubbish by the door.
+  Bit(TEXT("SM_Kettle"),V(-690,560,90),-90);Bit(TEXT("SM_Board"),V(-635,560,90),-80);Bit(TEXT("SM_Microwave"),V(-480,562,90),-90);
+  Bit(TEXT("SM_Bananas"),V(-575,290,76),90);Bit(TEXT("SM_Apple"),V(-553,358,76),0);Bit(TEXT("SM_Jug"),V(-595,355,76),30);
+  Bit(TEXT("SM_Pot"),V(-760,560,90),0);Put(TEXT("SM_TrashBag"),V(-815,140,0),20);
+  HouseActors.Add(Box(V(-575,320,1.2),{1.6,1.1,.012},RugBlue,nullptr,false));
+  // Hall: a mirror and pictures, a runner down the middle.
+  Bit(TEXT("SM_Mirror"),V(-420,-88,110),90);Bit(TEXT("SM_Frame2"),V(250,89,140),-90);Bit(TEXT("SM_Frame3"),V(-100,-88,140),90);
+  HouseActors.Add(Box(V(-200,0,1.2),{4.2,.9,.012},RugRed,nullptr,false));
+  // Utility room: cleaning things on the crate, a stepladder, a basket.
+  Bit(TEXT("SM_Cleaner"),V(-790,-200,63),0);Bit(TEXT("SM_Bleach"),V(-770,-190,63),30);Put(TEXT("SM_Ladder"),V(-460,-170,0),0);
+  Bit(TEXT("SM_Basket"),V(-760,-300,0),15);
+  // Study: a desk lamp over the books.
+  TableLamp(5,V(-185,-572,76),TEXT("SM_DeskLamp"),FVector(-20,0,60),180);
+  // Landing: a picture, a plant at the far end, a runner.
+  Bit(TEXT("SM_Frame1"),V(100,89,450),-90);Put(TEXT("SM_Plant2"),V(-790,50,340),0);
+  HouseActors.Add(Box(V(-250,0,341.2),{5,.9,.012},RugBlue,nullptr,false));
+  // Bathroom: bottles by the bath, a plunger in the corner.
+  Bit(TEXT("SM_Bleach"),V(-460,578,340),0);Bit(TEXT("SM_Cleaner"),V(-440,585,340),20);Bit(TEXT("SM_Plunger"),V(-330,140,340),0);
+  // Child's room: a lamp by the bed, toys left out.
+  TableLamp(9,V(-245,385,402));
+  Bit(TEXT("SM_Duck"),V(100,500,340),-120);Bit(TEXT("SM_Football"),V(60,440,340),30);Bit(TEXT("SM_Ukulele"),V(110,584,340),-90);
+  // Bedroom: a lamp and alarm clock on the nightstand, a dresser and mirror.
+  TableLamp(10,V(790,472,402));Bit(TEXT("SM_AlarmClock"),V(790,512,402),200);
+  Put(TEXT("SM_Dresser"),V(809,200,340),180);Bit(TEXT("SM_Mirror"),V(838,200,470),180);
+  Bit(TEXT("SM_PhotoStand1"),V(812,150,458),160);Bit(TEXT("SM_Plant4"),V(812,250,458),0);
+  // Office: a desk lamp, a binder, a chair.
+  TableLamp(11,V(-395,-572,416),TEXT("SM_DeskLamp"),FVector(-20,0,60),180);Bit(TEXT("SM_Binder"),V(-455,-560,416),90);Bit(TEXT("SM_Books"),V(-827,-350,535),0);
+  Put(TEXT("SM_Chair"),V(-425,-480,340),-90);
+  // Box room: what was never unpacked.
+  Put(TEXT("SM_Suitcase"),V(820,-420,340),0);Put(TEXT("SM_Box"),V(400,-560,340),10);Put(TEXT("SM_CrateWood"),V(560,-340,340),0);
+  Bit(TEXT("SM_Basket"),V(620,-565,340),-20);
+  // Basement: shelving, wine, paint, tools, a tyre, rubbish.
+  Put(TEXT("SM_SteelShelf"),V(-200,575,-340),-90);Put(TEXT("SM_CrateWood"),V(-600,-500,-340),10);
+  Bit(TEXT("SM_Wine"),V(-600,-500,-294),100);Bit(TEXT("SM_Toolbox"),V(-500,500,-277),20);Bit(TEXT("SM_SprayPaint"),V(300,400,-277),0);
+  Put(TEXT("SM_Tyre"),V(800,-200,-340),90);Put(TEXT("SM_TrashBag"),V(700,550,-340),0);Put(TEXT("SM_TrashBag"),V(640,520,-340),70);
+ }
+ // The living-room television: a screen that can light itself (event 11).
+ // On the CRT the glass is left of the knobs: 23.5 cm in front of the set's centre, 6 cm off it.
+ HouseTvScreen=Lived?Box(V(788,336,103),{.005,.38,.29},Paint({.16,.2,.27},.3f,.9f),nullptr,false)
+                    :Box(V(821,330,88),{.005,1.04,.58},Paint({.16,.2,.27},.3f,.9f),nullptr,false);
+ HouseTvScreen->SetActorHiddenInGame(true);HouseActors.Add(HouseTvScreen);
+ HouseTvLight=Lamp(Lived?V(730,336,105):V(760,330,100),FLinearColor(.55,.7,1),0,700);HouseTvLight->SetCastShadows(false);
+ // The bathroom mirror over the basin: a live capture shown on the glass (event 13).
+ if(PictureBase){
+  MirrorAt=V(-838,300,500);
+  auto Target=NewObject<UTextureRenderTarget2D>(this);
+  Target->InitCustomFormat(512,640,PF_B8G8R8A8,false);
+  auto CamActor=GetWorld()->SpawnActor<AActor>();
+  MirrorCam=NewObject<USceneCaptureComponent2D>(CamActor);CamActor->SetRootComponent(MirrorCam);
+  MirrorCam->SetWorldLocationAndRotation(MirrorAt+FVector(4,0,0),FRotator::ZeroRotator);
+  MirrorCam->FOVAngle=45;MirrorCam->TextureTarget=Target;MirrorCam->CaptureSource=SCS_FinalColorLDR;
+  MirrorCam->bCaptureEveryFrame=false;MirrorCam->bCaptureOnMovement=false;MirrorCam->HiddenActors.Add(this);
+  MirrorCam->RegisterComponent();
+  auto Glass=UMaterialInstanceDynamic::Create(PictureBase,this);
+  Glass->SetTextureParameterValue(TEXT("Art"),Target);Glass->SetScalarParameterValue(TEXT("Dim"),.55f);
+  // Negative width mirrors the image left to right.
+  HouseActors.Add(Box(MirrorAt,{.01,-.62,.82},Glass,nullptr,false));
+  HouseActors.Add(Box(MirrorAt-FVector(2,0,0),{.02,.7,.9},Steel,nullptr,false));
+  MirrorFigure=Figure(V(0,0,-5000));
+  TArray<UPrimitiveComponent*> Prims;MirrorFigure->GetComponents(Prims);
+  // Pale, so it shows in the glass, with a faint cold light of its own: the torch is pointed at the mirror.
+  UMaterialInterface* Pale=Paint({.32,.31,.3},.5f);
+  for(auto* Prim:Prims){
+   Prim->SetVisibleInSceneCaptureOnly(true);
+   if(auto* SM=Cast<UStaticMeshComponent>(Prim))
+    for(int32 i=0;i<SM->GetNumMaterials();++i)if(SM->GetMaterial(i)!=Red)SM->SetMaterial(i,Pale);
+  }
+  MirrorGlow=NewObject<UPointLightComponent>(MirrorFigure);
+  MirrorGlow->SetupAttachment(MirrorFigure->GetRootComponent());MirrorGlow->SetRelativeLocation(FVector(60,0,170));
+  MirrorGlow->SetLightColor(FLinearColor(.6,.7,1));MirrorGlow->SetIntensity(0);MirrorGlow->SetAttenuationRadius(260);
+  MirrorGlow->SetCastShadows(false);MirrorGlow->RegisterComponent();
+ }
+ // The study doorway, plastered over while nobody is looking (event 14). Off until then.
+ DoorPlug=Box(V(-200,-100,107.5),{1.0,.2,2.15},PaperG);
+ DoorPlug->SetActorHiddenInGame(true);DoorPlug->SetActorEnableCollision(false);HouseActors.Add(DoorPlug);
  Put(TEXT("SM_Boiler"),V(-840,-350,0),0);Put(TEXT("SM_Crate"),V(-500,-520,0),12);Put(TEXT("SM_Crate"),V(-780,-200,0),-8);
  Put(TEXT("SM_Wardrobe"),V(-700,-570,0),90);
- Put(TEXT("SM_Desk"),V(-200,-560,0),90);Put(TEXT("SM_Bookshelf"),V(-385,-350,0),0);Put(TEXT("SM_Chair"),V(-200,-480,0),-90);
+ Put(TEXT("SM_Desk"),V(-200,-560,0),90);Put(TEXT("SM_Bookshelf"),V(-376,-350,0),0);Put(TEXT("SM_Chair"),V(-200,-480,0),-90);
  // Upper floor.
  Put(TEXT("SM_Bed"),V(720,400,340),180);Put(TEXT("SM_Wardrobe"),V(240,450,340),0);Put(TEXT("SM_Desk"),V(450,560,340),-90);
- Put(TEXT("SM_Bed"),V(-180,480,340),0,{.85f,.9f,1});Put(TEXT("SM_Wardrobe"),V(170,250,340),180);Put(TEXT("SM_Bookshelf"),V(-50,585,340),-90);
+ Put(TEXT("SM_Bed"),V(-180,480,340),0,{.85f,.9f,1});Put(TEXT("SM_Wardrobe"),V(170,250,340),180);Put(TEXT("SM_Bookshelf"),V(-50,577,340),-90);
  Put(TEXT("SM_Bath"),V(-575,560,340),0);Put(TEXT("SM_Basin"),V(-840,300,340),0);
- Put(TEXT("SM_Desk"),V(-425,-560,340),90);Put(TEXT("SM_Bookshelf"),V(-835,-350,340),0);Put(TEXT("SM_Crate"),V(-150,-500,340),20);
+ Put(TEXT("SM_Desk"),V(-425,-560,340),90);Put(TEXT("SM_Bookshelf"),V(-827,-350,340),0);Put(TEXT("SM_Crate"),V(-150,-500,340),20);
  Put(TEXT("SM_Crate"),V(500,-500,340),0);Put(TEXT("SM_Crate"),V(700,-450,340),25);
  // Basement.
  Put(TEXT("SM_FuseBox"),V(-840,-100,-340),0);Put(TEXT("SM_Boiler"),V(-840,300,-340),0);
  Put(TEXT("SM_Crate"),V(-780,120,-340),0);Put(TEXT("SM_Crate"),V(300,400,-340),10);Put(TEXT("SM_Crate"),V(450,450,-340),35);
- Put(TEXT("SM_Crate"),V(-300,-450,-340),-15);Put(TEXT("SM_Crate"),V(-500,500,-340),5);Put(TEXT("SM_Bookshelf"),V(835,200,-340),180);
+ Put(TEXT("SM_Crate"),V(-300,-450,-340),-15);Put(TEXT("SM_Crate"),V(-500,500,-340),5);Put(TEXT("SM_Bookshelf"),V(827,200,-340),180);
  PhoneAt=V(650,60,0);FuseAt=V(-790,-100,-340);DrawerAt=V(450,510,340);
  // Hiding places: three wardrobes. You look out through the gap in the doors.
  HideSpots.Add({V(-700,-460,92),V(-700,-565,92),90});
  HideSpots.Add({V(340,450,432),V(245,450,432),0});
  HideSpots.Add({V(70,250,432),V(165,250,432),180});
  // Candles: the only places to save. Each throws a small warm light.
- for(const FVector& At:{V(525,330,42),V(400,555,417),V(450,450,-258)}){
+ for(const FVector& At:{V(525,330,Lived?43.:42.),V(400,555,417),V(450,450,Lived?-277.:-258.)}){
   Candles.Add(At);Put(TEXT("SM_Candle"),At,0,FVector(1),false);
   auto L=Lamp(At+FVector(0,0,24),FLinearColor(1,.55,.25),160,380);L->SetCastShadows(false);
  }
@@ -669,12 +879,12 @@ void AShopPawn::BeginPlay(){
  auto Item=[&](const TCHAR* Id,const TCHAR* Name,FVector At,int32 Kind,AActor* Look){FHouseItem I;I.Id=Id;I.Name=Name;I.Pos=At;I.Kind=Kind;I.Actor=Look;Items.Add(I);if(Look)HouseActors.Add(Look);};
  Item(TEXT("pills_0"),TEXT("pills"),V(-830,300,430),0,Prop(TEXT("SM_Pills"),V(-830,300,430),0,FVector(1),false));
  Item(TEXT("pills_1"),TEXT("pills"),V(-60,380,342),0,Prop(TEXT("SM_Pills"),V(-60,380,342),0,FVector(1),false));
- Item(TEXT("pills_2"),TEXT("pills"),V(-300,-450,-260),0,Prop(TEXT("SM_Pills"),V(-300,-450,-260),0,FVector(1),false));
- Item(TEXT("battery_0"),TEXT("battery pack"),V(-500,-520,82),1,Box(V(-500,-520,84),{.1,.06,.03},Gold,nullptr,false));
- Item(TEXT("battery_1"),TEXT("battery pack"),V(-150,-500,422),1,Box(V(-150,-500,424),{.1,.06,.03},Gold,nullptr,false));
+ Item(TEXT("pills_2"),TEXT("pills"),V(-300,-450,Lived?-277.:-260.),0,Prop(TEXT("SM_Pills"),V(-300,-450,Lived?-277.:-260.),0,FVector(1),false));
+ Item(TEXT("battery_0"),TEXT("battery pack"),V(-500,-520,Lived?64.:82.),1,Box(V(-500,-520,Lived?66.:84.),{.1,.06,.03},Gold,nullptr,false));
+ Item(TEXT("battery_1"),TEXT("battery pack"),V(-150,-500,Lived?404.:422.),1,Box(V(-150,-500,Lived?406.:424.),{.1,.06,.03},Gold,nullptr,false));
  Item(TEXT("photo"),TEXT("photograph"),V(-575,330,77),2,Box(V(-575,330,77),{.18,.12,.01},Picture(KitchenArt,.5f),nullptr,false));
  Item(TEXT("card"),TEXT("blue card"),V(-200,-545,77),2,Box(V(-200,-545,77),{.1,.06,.005},Blue,nullptr,false));
- Item(TEXT("key"),TEXT("meter key"),V(-780,120,-258),2,Box(V(-780,120,-258),{.08,.03,.012},Gold,nullptr,false));
+ Item(TEXT("key"),TEXT("meter key"),V(-780,120,Lived?-276.:-258.),2,Box(V(-780,120,Lived?-276.:-258.),{.08,.03,.012},Gold,nullptr,false));
  // The thing in the house, and the figure that is only there when you are not looking straight at it.
  Ghost=Figure(V(0,0,-5000));Peeker=Figure(V(0,0,-5000));
  }
@@ -694,10 +904,78 @@ void AShopPawn::Load(const FString& Slot){
  if(S->House)ApplyHouse();
  if(Stalker){Stalker->SetActorHiddenInGame(true);Stalker->SetActorLocation({420,0,0});}
 }
+namespace {
+// Calls a static bool UFUNCTION of an optional plugin's blueprint library, with at most one integer or enum
+// argument. False when the plugin is not installed, so the game builds and runs without the vendor SDKs.
+bool PluginQuery(const TCHAR* ClassPath,const TCHAR* Function,int64 Arg=0){
+ UClass* Class=FindObject<UClass>(nullptr,ClassPath);
+ UFunction* F=Class?Class->FindFunctionByName(Function):nullptr;
+ if(!F)return false;
+ uint8* Parms=(uint8*)FMemory_Alloca(FMath::Max<int32>(F->ParmsSize,1));
+ FMemory::Memzero(Parms,F->ParmsSize);
+ for(TFieldIterator<FProperty> It(F);It&&It->HasAnyPropertyFlags(CPF_Parm);++It){
+  if(It->HasAnyPropertyFlags(CPF_ReturnParm))continue;
+  if(auto* E=CastField<FEnumProperty>(*It))E->GetUnderlyingProperty()->SetIntPropertyValue(E->ContainerPtrToValuePtr<void>(Parms),Arg);
+  else if(auto* N=CastField<FNumericProperty>(*It))N->SetIntPropertyValue(N->ContainerPtrToValuePtr<void>(Parms),Arg);
+ }
+ Class->GetDefaultObject()->ProcessEvent(F,Parms);
+ const auto* R=CastField<FBoolProperty>(F->GetReturnProperty());
+ return R&&R->GetPropertyValue_InContainer(Parms);
+}
+void SetCVar(const TCHAR* Name,const FString& Value){
+ if(auto* CV=IConsoleManager::Get().FindConsoleVariable(Name))CV->Set(*Value,ECVF_SetByGameSetting);
+}
+}
+void AShopPawn::ApplyUpscaler(){
+ UpscalerDirty=false;
+ // The DLSS blueprint library answers only after it saw PostEngineInit, which a packaged build fires before the
+ // plugin loads (it then logs "should not be called before PostEngineInit" and says no). There, an NVIDIA GPU
+ // with the DLSS plugin's console variable present counts as supported; the plugin falls back to TSR itself
+ // if NGX cannot start.
+ const bool DLSS=PluginQuery(TEXT("/Script/DLSSBlueprint.DLSSLibrary"),TEXT("IsDLSSSupported"))
+  ||(!GIsEditor&&IsRHIDeviceNVIDIA()&&IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Enable"))!=nullptr);
+ const bool FSR=IConsoleManager::Get().FindConsoleVariable(TEXT("r.FidelityFX.FSR.Enabled"))!=nullptr;
+ // DLSS Frame Generation: 2x needs an RTX 40, 3x and 4x (Multi Frame Generation) an RTX 50 (EStreamlineDLSSGMode).
+ int32 DLSSG=0;
+ const TCHAR* Lib=TEXT("/Script/StreamlineDLSSGBlueprint.StreamlineLibraryDLSSG");
+ if(PluginQuery(Lib,TEXT("IsDLSSGSupported"))){
+  const int64 Modes[]={17,23,31};
+  for(int32 i=0;i<3;++i)if(PluginQuery(Lib,TEXT("IsDLSSGModeSupported"),Modes[i]))DLSSG=i+1;
+ }
+ // FSR Frame Generation lives in its own module (left out on UE 5.9, see Tools/install_upscalers.py).
+ const bool FSRFG=FModuleManager::Get().IsModuleLoaded(TEXT("FFXFrameInterpolation"));
+ // Auto: DLSS on supported NVIDIA cards, FSR (ML FSR 4 on supported Radeon cards) on AMD, otherwise TSR.
+ int32 Use=Upscaler;
+ if(Use==0)Use=DLSS?2:(FSR&&IsRHIDeviceAMD())?3:1;
+ if((Use==2&&!DLSS)||(Use==3&&!FSR))Use=1;
+ SetCVar(TEXT("r.NGX.DLSS.Enable"),Use==2?TEXT("1"):TEXT("0"));
+ SetCVar(TEXT("r.FidelityFX.FSR.Enabled"),Use==3?TEXT("1"):TEXT("0"));
+ // Above 1440p the GPU cannot hold native resolution (Evidence/House14F2160: p95 50 ms), so render 1440 lines
+ // and upscale; at or below it the upscaler runs at native resolution as anti-aliasing (DLAA / native FSR).
+ SetCVar(TEXT("r.ScreenPercentage"),FString::SanitizeFloat(ViewportY>1600?FMath::Clamp(1440.0/ViewportY*100.0,50.0,100.0):100.0));
+ UpscalerActive=Use==2?TEXT("DLSS"):Use==3?TEXT("FSR"):TEXT("TSR");
+ // Frame generation: DLSS FG where supported (clamped to the card's maximum), else FSR FG (2x).
+ int32 Gen=0;
+ if(FrameGen>0&&DLSSG>0){
+  Gen=FMath::Min(FrameGen,DLSSG);
+  SetCVar(TEXT("r.Streamline.DLSSG.FramesToGenerate"),FString::FromInt(Gen));
+  FrameGenActive=FString::Printf(TEXT("DLSS FG %dx"),Gen+1);
+ }else if(FrameGen>0&&FSRFG){Gen=1;FrameGenActive=TEXT("FSR FG 2x");}
+ else FrameGenActive=FrameGen>0?TEXT("unavailable"):TEXT("off");
+ SetCVar(TEXT("r.Streamline.DLSSG.Enable"),Gen&&DLSSG?TEXT("1"):TEXT("0"));
+ SetCVar(TEXT("r.FidelityFX.FI.Enabled"),Gen&&!DLSSG?TEXT("1"):TEXT("0"));
+ // Generated frames are paced by the frame-generation swap chain, not by VSync.
+ if(auto G=UGameUserSettings::GetGameUserSettings();G&&!GIsEditor){
+  if(G->IsVSyncEnabled()==(Gen>0)){G->SetVSyncEnabled(Gen==0);G->ApplyNonResolutionSettings();}
+ }
+ UE_LOG(LogTemp,Display,TEXT("HSII upscaler: setting %d -> %s (DLSS %d, FSR %d, %d lines); frame generation setting %d -> %s (DLSS FG max %dx, FSR FG %d)"),
+  Upscaler,*UpscalerActive,DLSS,FSR,ViewportY,FrameGen,*FrameGenActive,DLSSG?DLSSG+1:0,FSRFG);
+}
 void AShopPawn::SaveSettings(){
  auto S=NewObject<UShopSettings>(this);
  S->Volume=Volume;S->Subtitles=Subtitles;S->Steady=Steady;
  S->Sensitivity=Sensitivity;S->InvertY=InvertY;S->CaptionScale=CaptionScale;
+ S->Upscaler=Upscaler;S->FrameGen=FrameGen;
  UGameplayStatics::SaveGameToSlot(S,SlotPrefix+TEXT("HSII_settings"),0);
 }
 void AShopPawn::LoadSettings(){
@@ -705,6 +983,7 @@ void AShopPawn::LoadSettings(){
  if(!S)return;
  Volume=FMath::Clamp(S->Volume,0.f,1.f);Subtitles=S->Subtitles;Steady=S->Steady;
  Sensitivity=FMath::Clamp(S->Sensitivity,.25f,2.f);InvertY=S->InvertY;CaptionScale=FMath::Clamp(S->CaptionScale,1.f,1.8f);
+ Upscaler=FMath::Clamp(S->Upscaler,0,3);FrameGen=FMath::Clamp(S->FrameGen,0,3);UpscalerDirty=true;
 }
 void AShopPawn::Die(const FString& Reason){
  // It is in your face first. The death screen follows a moment later (Panel 10 holds the game still).
@@ -722,23 +1001,20 @@ bool AShopPawn::PlayScene(const FString& Scene){
  return true;
 }
 void AShopPawn::PumpStoryAudio(){
+ // The sequel's scenes play without the first game's music. Sound effects named by a scene play only if
+ // the new set has them.
  for(const FString& Name:Story.Sounds){
-  USoundBase* S=Sounds.FindRef(FName(*Name));
-  const FString Path=TEXT("/Game/Archive/game/audio/sfx/")+Name;
-  if(!S&&FPackageName::DoesPackageExist(Path)&&(S=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Name))))Sounds.Add(FName(*Name),S);
-  if(S&&Volume>0)UGameplayStatics::PlaySound2D(this,S,Volume*.8f);
+  // The walk loop belongs to the footstep component; a scene gets the one-shot steps instead, so a
+  // looping wave is never fired and forgotten.
+  const auto* Set=Variants.Find(FName(Name==TEXT("footsteps_normal")?TEXT("footsteps_slow"):*Name));
+  if(!Set||!Set->Num()||Volume<=0)continue;
+  USoundBase* S=(*Set)[FMath::RandHelper(Set->Num())];
+  if(const auto* W=Cast<USoundWave>(S);W&&W->bLooping)continue;
+  UGameplayStatics::PlaySound2D(this,S,Volume*.8f);
  }
  Story.Sounds.Reset();
  if(Story.StopMusic&&Music)Music->FadeOut(3.f,0.f);
  Story.StopMusic=false;
- for(const FString& Name:Story.Music){
-  const FString Path=TEXT("/Game/Archive/game/audio/music/")+Name;
-  if(!FPackageName::DoesPackageExist(Path))continue;
-  if(auto S=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Name))){
-   if(Music)Music->Stop();
-   if(Volume>0)Music=UGameplayStatics::SpawnSound2D(this,S,Volume*.35f);
-  }
- }
  Story.Music.Reset();
 }
 FVector AShopPawn::Steer(const AActor* Mover,const FVector& Dir) const{
@@ -808,11 +1084,43 @@ void AShopPawn::TickScare(float Dt){
 }
 void AShopPawn::Tick(float Dt){
  Super::Tick(Dt);
+ // Packaged builds load the level before PostEngineInit, when the DLSS library still reports "unsupported"
+ // (Evidence/HouseSurvey-20261213-225317); the upscaler is chosen once the engine is running.
+ if(!GIsEditor&&GIsRunning&&GEngine&&GEngine->GameViewport){
+  FVector2D Size;GEngine->GameViewport->GetViewportSize(Size);
+  if((FMath::RoundToInt(Size.Y)!=ViewportY||UpscalerDirty)&&Size.Y>0){
+   ViewportY=FMath::RoundToInt(Size.Y);
+   ApplyUpscaler();
+  }
+ }
  auto C=Cast<APlayerController>(GetController()); if(!C||!State||!Door||!Light)return;
  TickScare(Dt);
  MixHouse();
  if(Panel==10)return; // dying: the scare plays, then the death screen
- auto Hit=[C](FKey K){return C->WasInputKeyJustPressed(K);};
+ // Menus take the mouse: the cursor shows on every panel but play, and a click on an area the HUD drew acts as
+ // that area's key (hover picks rows and choices, the wheel steps a settings row).
+ const bool Menu=Panel!=0;
+ if(Menu!=MenuCursor){
+  MenuCursor=Menu;C->bShowMouseCursor=Menu;
+  if(Menu){FInputModeGameAndUI Mode;Mode.SetHideCursorDuringCapture(false);Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);C->SetInputMode(Mode);}
+  else C->SetInputMode(FInputModeGameOnly());
+ }
+ FKey Clicked;
+ if(float MX=0,MY=0;Menu&&MenuHitsPanel==Panel&&(TestMouseSet||C->GetMousePosition(MX,MY))){
+  const FVector2D Mouse=TestMouseSet?TestMouse:FVector2D(MX,MY);
+  const bool Moved=TestMouseSet||(LastMouse.X>=0&&!Mouse.Equals(LastMouse,1.f));LastMouse=Mouse;
+  const bool Click=TestClick||C->WasInputKeyJustPressed(EKeys::LeftMouseButton);
+  TestMouseSet=TestClick=false;
+  const int32 Scroll=C->WasInputKeyJustPressed(EKeys::MouseScrollUp)?1:C->WasInputKeyJustPressed(EKeys::MouseScrollDown)?-1:0;
+  for(const FMenuHit& M:MenuHits){
+   if(!M.Box.IsInside(Mouse))continue;
+   if(M.Row>=0&&(Moved||Click||Scroll)){if(Panel==3)Row=M.Row;else Choice=M.Row;}
+   if(Click)Clicked=M.Key;
+   else if(Scroll&&Panel==3&&M.Row>=0)Clicked=Scroll>0?EKeys::Right:EKeys::Left;
+   break;
+  }
+ }else LastMouse=FVector2D(-1,-1);
+ auto Hit=[C,Clicked](FKey K){return C->WasInputKeyJustPressed(K)||(Clicked.IsValid()&&K==Clicked);};
  bool Use=Hit(EKeys::E)||Hit(EKeys::Gamepad_FaceButton_Bottom)||Hit(EKeys::Enter);
  bool Back=Hit(EKeys::Escape)||Hit(EKeys::Gamepad_FaceButton_Right);
  bool Alt=Hit(EKeys::Gamepad_FaceButton_Left);
@@ -899,8 +1207,9 @@ void AShopPawn::Tick(float Dt){
   else if(Back)Panel=0;
   return;}
  if(Panel==3){
- // Rows: quality, steady lights, sound, captions, caption size, look sensitivity, invert look.
- constexpr int32 Rows=7;
+ // Rows: quality, steady lights, sound, captions, caption size, look sensitivity, invert look, upscaler,
+ // frame generation.
+ constexpr int32 Rows=9;
  if(Up||Hit(EKeys::W))Row=(Row+Rows-1)%Rows;
  if(Down||Hit(EKeys::S))Row=(Row+1)%Rows;
  int32 Dir=Side;
@@ -920,6 +1229,8 @@ void AShopPawn::Tick(float Dt){
    case 4: CaptionScale=FMath::Clamp(CaptionScale+.4f*Dir,1.f,1.8f);break;
    case 5: Sensitivity=FMath::Clamp(Sensitivity+.25f*Dir,.25f,2.f);break;
    case 6: InvertY=!InvertY;break;
+   case 7: Upscaler=(Upscaler+4+Dir)%4;UpscalerDirty=true;break;
+   case 8: FrameGen=(FrameGen+4+Dir)%4;UpscalerDirty=true;break;
   }
  }
  if(Back){SaveSettings();Panel=SettingsReturn;}
@@ -1234,6 +1545,29 @@ void AShopHUD::DrawHUD(){
   if(A>.8f)DrawRect(FLinearColor(1,1,1,(A-.8f)*3.5f*Calm),0,0,W,H);
   else if(A>0)DrawRect(FLinearColor(.55f,0,0,A*.6f*Calm),0,0,W,H);
  };
+ // Mouse: every clickable area is recorded for the pawn, which reads them next frame.
+ P->MenuHits.Reset();P->MenuHitsPanel=P->Panel;
+ float MX=-1,MY=-1;if(PlayerOwner)PlayerOwner->GetMousePosition(MX,MY);
+ auto Over=[&](float X,float Y,float Wd,float Ht){return MX>=X&&MX<=X+Wd&&MY>=Y&&MY<=Y+Ht;};
+ auto AddHit=[&](float X,float Y,float Wd,float Ht,FKey Key,int32 Row=-1){
+  P->MenuHits.Add({FBox2D(FVector2D(X,Y),FVector2D(X+Wd,Y+Ht)),Key,Row});
+  if(Over(X,Y,Wd,Ht))DrawRect(FLinearColor(.94f,.19f,.095f,.16f),X-6*S,Y,Wd+12*S,Ht);
+ };
+ // A row of buttons in the top-right corner for the panel's keys.
+ auto Buttons=[&](std::initializer_list<TPair<const TCHAR*,FKey>> List){
+  UFont* BF=GEngine->GetMediumFont();const float Sc=1.05f*S,Pad=12*S,Ht=34*S;
+  float X=W-24*S;
+  for(auto It=std::rbegin(List);It!=std::rend(List);++It){
+   float TW=0,TH=0;GetTextSize(It->Key,TW,TH,BF,Sc);
+   const float BW=TW+2*Pad;X-=BW;
+   const bool Hot=Over(X,24*S,BW,Ht);
+   DrawRect(Hot?FLinearColor(.94f,.19f,.095f,.85f):FLinearColor(.01f,.012f,.016f,.82f),X,24*S,BW,Ht);
+   DrawRect(Accent,X,24*S+Ht-2*S,BW,2*S);
+   DrawText(It->Key,Paper,X+Pad,24*S+(Ht-TH)*.5f,BF,Sc);
+   P->MenuHits.Add({FBox2D(FVector2D(X,24*S),FVector2D(X+BW,24*S+Ht)),It->Value,-1});
+   X-=10*S;
+  }
+ };
  if(P->Panel==10){Flash();return;}
  if(P->Panel==11){
   // A story scene over the dimmed 3D view: speaker, word-wrapped line, choices.
@@ -1264,11 +1598,14 @@ void AShopHUD::DrawHUD(){
    for(const FString& L:Lines){DrawText(L,FLinearColor(.93f,.85f,.7f),W*.08f,Y,Font,Sc);Y+=LineH;}
    Y+=10*S;
    for(int32 i=0;i<St.Options.Num();++i){
+    AddHit(W*.08f,Y,W*.84f,30*S,EKeys::Enter,i);
     DrawText(FString::Printf(TEXT("%s %d.  %s"),i==P->Choice?TEXT(">"):TEXT("  "),i+1,*St.Options[i]),i==P->Choice?Paper:FLinearColor(.6f,.58f,.52f),W*.08f,Y,Font,Sc);Y+=30*S;
    }
   }
   DrawText(St.Options.Num()?TEXT("1-4 / Up Down + Enter   choose"):TEXT("Enter / A   continue      Esc / B   skip"),FLinearColor(.6f,.58f,.52f),W*.08f,H-20*S,GEngine->GetSmallFont(),1.f*S);
-  if(St.Placeholder)DrawText(TEXT("PLACEHOLDER SCRIPT"),Accent,W*.8f,20*S,GEngine->GetSmallFont(),1.f*S);
+  if(St.Options.Num())Buttons({{TEXT("Skip"),EKeys::Escape}});
+  else Buttons({{TEXT("Continue"),EKeys::Enter},{TEXT("Skip"),EKeys::Escape}});
+  if(St.Placeholder)DrawText(TEXT("PLACEHOLDER SCRIPT"),Accent,W*.8f,70*S,GEngine->GetSmallFont(),1.f*S);
   Flash();
   return;
  }
@@ -1292,6 +1629,10 @@ void AShopHUD::DrawHUD(){
   Label(TEXT("SETTINGS"),0,94,1.2f,Paper);Label(TEXT("S   /   Y"),242,99,.75f,Accent);
   Label(TEXT("THE HOUSE     /     NON-CANONICAL PROTOTYPE"),0,248,.68f,Paper);
   if(P->Notice>0)Label(P->Message,0,175,.85f,Accent);
+  AddHit(W*.075f,H*.5f-22*S,440*S,48*S,EKeys::Enter);
+  AddHit(W*.075f,H*.5f+34*S,440*S,48*S,EKeys::C);
+  AddHit(W*.075f,H*.5f+90*S,440*S,48*S,EKeys::S);
+  AddHit(W*.075f,H*.5f+146*S,440*S,30*S,EKeys::P);
   return;
  }
  // Full-screen original art: 16:9, cropped to cover, tinted.
@@ -1327,6 +1668,7 @@ void AShopHUD::DrawHUD(){
    DrawRect(FLinearColor::Black,0,0,W,H);
    Center(TEXT("4:06\n\nYou wake in the dark. Somewhere downstairs, the phone is ringing.\nNobody else lives here."),H*.36f,1.4f,Paper);
    Center(TEXT("Stay in the light. Rest by candles. Hide when it comes.\n\nEnter / A   Begin"),H*.68f,1.f,FLinearColor(.6f,.58f,.52f));
+   Buttons({{TEXT("Begin"),EKeys::Enter}});
    return;
   }
   if(P->Panel==6){
@@ -1336,6 +1678,8 @@ void AShopHUD::DrawHUD(){
    }else Center(TEXT("The drawer is shut. The phone rings four times, and stops.\n\nEND OF CHAPTER ONE"),H*.4f,1.4f,Paper);
    if(P->State->Chapter==1)Center(TEXT("N / Y   Continue into chapter two"),H*.57f,1.f,Paper);
    Center(TEXT("NON-CANONICAL PROTOTYPE        Enter / A   Menu"),H*.7f,1.f,FLinearColor(.6f,.58f,.52f));
+   if(P->State->Chapter==1)Buttons({{TEXT("Chapter two"),EKeys::N},{TEXT("Menu"),EKeys::Enter}});
+   else Buttons({{TEXT("Menu"),EKeys::Enter}});
    return;
   }
   if(P->Hidden){
@@ -1348,6 +1692,7 @@ void AShopHUD::DrawHUD(){
   if(P->Panel==7){
    DrawRect(FLinearColor(0,0,0,.82f),0,0,W,H);
    DrawText(P->Journal()+TEXT("\n\nI / Enter   close"),Paper,W*.12f,H*.18f,Font,1.25f*S);
+   Buttons({{TEXT("Close"),EKeys::Enter}});
    Flash();return;
   }
   if(P->CaptionTime>0&&P->Subtitles)Center(P->Caption,H*.12f,1.1f*P->CaptionScale,FLinearColor(.85f,.8f,.7f,.9f));
@@ -1374,6 +1719,8 @@ void AShopHUD::DrawHUD(){
  case 3:{
   const auto G=UGameUserSettings::GetGameUserSettings();
   static const TCHAR* Quality[]={TEXT("Low"),TEXT("Medium"),TEXT("High"),TEXT("Epic")};
+  static const TCHAR* Upscalers[]={TEXT("Auto"),TEXT("TSR"),TEXT("DLSS"),TEXT("FSR")};
+  static const TCHAR* FrameGens[]={TEXT("Off"),TEXT("2x"),TEXT("3x"),TEXT("4x")};
   const FString Rows[]={
    FString::Printf(TEXT("Graphics quality     %s"),Quality[FMath::Clamp(G->GetOverallScalabilityLevel(),0,3)]),
    FString::Printf(TEXT("Steady lights (no flicker)     %s"),P->Steady?TEXT("ON"):TEXT("OFF")),
@@ -1381,9 +1728,11 @@ void AShopHUD::DrawHUD(){
    FString::Printf(TEXT("Captions     %s"),P->Subtitles?TEXT("ON"):TEXT("OFF")),
    FString::Printf(TEXT("Caption size     %d%%"),FMath::RoundToInt(P->CaptionScale*100)),
    FString::Printf(TEXT("Look sensitivity     %.2f"),P->Sensitivity),
-   FString::Printf(TEXT("Invert look     %s"),P->InvertY?TEXT("ON"):TEXT("OFF"))};
+   FString::Printf(TEXT("Invert look     %s"),P->InvertY?TEXT("ON"):TEXT("OFF")),
+   FString::Printf(TEXT("Upscaler     %s%s"),Upscalers[P->Upscaler],P->UpscalerActive.IsEmpty()?TEXT(""):*FString::Printf(TEXT("  (using %s)"),*P->UpscalerActive)),
+   FString::Printf(TEXT("Frame generation     %s%s"),FrameGens[P->FrameGen],P->FrameGen&&!P->FrameGenActive.IsEmpty()?*FString::Printf(TEXT("  (%s)"),*P->FrameGenActive):TEXT(""))};
   T=TEXT("SETTINGS     Up/Down select     Left/Right or Enter / A change     Esc / B save and back");
-  for(int i=0;i<7;++i)T+=FString::Printf(TEXT("\n%s %s"),i==P->Row?TEXT(">"):TEXT("  "),*Rows[i]);
+  for(int i=0;i<UE_ARRAY_COUNT(Rows);++i)T+=FString::Printf(TEXT("\n%s %s"),i==P->Row?TEXT(">"):TEXT("  "),*Rows[i]);
   break;}
  case 4:{
   T=TEXT("Keeper: You found something. What is it?");
@@ -1410,6 +1759,21 @@ void AShopHUD::DrawHUD(){
  if(P->Panel==5)DrawRect(FLinearColor(.25f,0,0,.45f),0,0,W,H);
  DrawRect(FLinearColor(.005f,.009f,.012f,.88f),W*.045f,Y,W*.91f,H-Y-20*S);
  DrawRect(Accent,W*.045f,Y,3*S,H-Y-20*S);
+ {
+  // Clickable lines (settings rows, keeper's answers) and the panel's buttons.
+  float LW=0,LH=0;GetTextSize(TEXT("Ag"),LW,LH,GEngine->GetMediumFont(),1.32f*S);
+  const int32 Clickable=P->Panel==3?9:P->Panel==4?ShopRules::Choices(P->State->Asked):0;
+  for(int32 i=0;i<Clickable;++i)AddHit(W*.07f,Y+17*S+(i+1)*LH,W*.86f,LH,EKeys::Enter,i);
+  switch(P->Panel){
+   case 3:Buttons({{TEXT("Back"),EKeys::Escape}});break;
+   case 4:Buttons({{TEXT("Leave"),EKeys::Escape}});break;
+   case 5:Buttons({{TEXT("Retry"),EKeys::Enter},{TEXT("Menu"),EKeys::Escape}});break;
+   case 6:Buttons({{TEXT("Menu"),EKeys::Enter}});break;
+   case 8:Buttons({{TEXT("Resume"),EKeys::Enter},{TEXT("Settings"),EKeys::S},{TEXT("Save and quit"),EKeys::M}});break;
+   case 9:Buttons({{TEXT("Put away"),EKeys::Enter}});break;
+   case 2:Buttons({{TEXT("Begin"),EKeys::Enter}});break;
+  }
+ }
  DrawText(T,FLinearColor(.93f,.85f,.7f),W*.07f,Y+17*S,GEngine->GetMediumFont(),1.32f*S);
  // Held breath: a bar that drains over six seconds.
  if(!P->Panel&&P->Hidden){

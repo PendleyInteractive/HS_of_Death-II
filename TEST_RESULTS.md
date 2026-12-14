@@ -238,3 +238,58 @@ I inspected the paired lit and torch views of all fourteen rooms in both surveys
 Run_Tests.bat exited 0 with the corrected test. All four editor tests passed (Evidence/House13/VerifiedEditor.json, VerifiedEditor.log, VerifiedTests.txt). The second Windows run passed House.Route and Shop.Route, but warnings identified four missing runtime music assets. Added the music directory to the cook and rebuilt 656 packages, with zero cook errors and one warning (Evidence/House13/PackageMusic.txt). Packaged tests use offscreen rendering at 1280x720 with audio disabled. HTML report template unavailable, JSON and logs are retained.
 
 Final Windows Development check, Evidence/HouseSurvey-20261213-201010. The outer HSII.exe exited 0. Report/index.json records success for House.Route (118.84 s) and Shop.Route (130.34 s). 81 screenshots recorded. Game.log has zero skipped game packages and zero missing music object warnings. The VSM warning and missing HTML template remain. No audio listening was performed. Use CONTINUE_HSII.md for the current handoff.
+
+## Shadow fix, new director events and the Blender figure | 2026-12-14 (Claude Code)
+
+Evidence is in Evidence/House14 plus the packaged surveys Evidence/HouseSurvey-20261213-205359 (first pass) and Evidence/HouseSurvey-20261213-210610 (final).
+
+Shadow overflow (VSM non-Nanite marking queue):
+- Cause: the house, street and shop are built from hundreds of scaled non-Nanite engine cubes and Blender props under many shadow-casting point lights. The packaged warning fired about 92 s into HSII.House.Route. The route now logs `HSII route step N.M` so later renderer warnings can be placed on it.
+- Fix: Unreal/nanite_shapes.py makes Nanite copies of Cube, Sphere and Cylinder in /Game/Env/Shapes, enables Nanite on all 28 Blender props, and sets the Nanite usage flag on M_Shop, M_Picture and M_Surface (all opaque). Shop.cpp loads the Nanite shapes and falls back to the engine shapes (Saved/Logs/Nanite.log).
+- Result: the VSM warning appeared 4 times in the previous editor run (House13/VerifiedEditor.log) and once in the previous packaged run (HouseSurvey-20261213-201010). It appeared 0 times in the new editor run (House14/EditorAutomation.log, EditorAutomation3.log) and 0 times in both new packaged runs.
+
+New director events (House.cpp), fired and checked by HSII.House.Route step 18:
+- 11: the living-room television switches itself on for 7 s (screen and flickering light).
+- 12: a picture slides off the wall and smashes. There are three frames, two downstairs and one on the landing, and the director picks one on the player's floor.
+- 13: a figure behind you, visible only in the bathroom mirror. The mirror is a live scene capture, rendered only while the player is in the bathroom. Looking at the mirror sets off a stinger. Turning round finds nothing.
+- 14: the study doorway is plastered over while you are not looking at it and never with you inside. It comes back after 45 s, out of sight. A hunt restores it at once.
+- The director no longer repeats any of its last three events (PickEvent).
+
+Blender figure: Tools/blender/wraith.py models a gaunt 2.29 m figure (skin-modifier body, two lit eyes). Unreal/import_figures.py imports it to /Game/Env/Figures/SM_Wraith (Figures.log, slots Flesh and Eye). Every figure (the hunter, the peeker, the lunge, the apparitions and the mirror figure) now uses it, with the primitive figure as fallback.
+
+Chapter two now plays s_walk on reaching the street (falls back to the old scare without the local story file). Scene order is prototype-only and non-canonical.
+
+| Check | Result |
+|---|---|
+| Rules.bat | PASS (House14/RunTests3.txt) |
+| Editor build, Blueprint compile, data validation | Passed. Only the known VRM4U RIG_VRoidSimple error |
+| Editor automation | House.Route 88.6 s, Shop.Route 131.3 s, Checkpoint and Progression all Success (House14/EditorAutomation3.json) |
+| Package, full cook | 660 packages, 0 errors, 0 warnings (House14/Package2.txt) |
+| Packaged survey | House.Route 130.3 s, Shop.Route 131.3 s, both Success, 84 screenshots, exit 0 (HouseSurvey-20261213-210610) |
+
+Screenshots reviewed (HouseSurvey-20261213-210610 unless noted):
+- 363: the television on, with the caption. The screen still reads almost white when the torch is pointed straight at it.
+- 365: the mirror shows the pale figure standing behind the player. In the first pass (205359/281) it was invisible, because the figure stood outside the torch beam. It now has a pale skin and a faint cold light, and the capture is 512x640.
+- 205359/280: the hall picture face down on the floor.
+- 205359/283: the death scare with the Blender figure. 205359/277: its eyes in the dark during the peek.
+
+Not verified: audio (all runs used -nosound), real traversal, controller hardware, any VRM character (LocalSources/VRM is still empty). Fab: the Chrome extension never connected during this session, so no Fab asset was browsed, downloaded or carted.
+
+## Audio redesign, upscalers, mouse menus and the lived-in house | 2026-12-14 (Claude Code)
+
+What changed: no first-game sounds (Audio2 only; the atmosphere is silent; whispers about anxiety and guilt vary by situation). AMD FSR 4.1.2 and NVIDIA DLSS 4.5 upscaling are selectable in Settings (Auto/TSR/DLSS/FSR, plus frame generation where it works). Every menu takes the mouse: hover, click, wheel on settings rows, and a button bar on each panel. The house uses 12 + 6 scanned Poly Haven surfaces and 52 scanned furniture and clutter models, with table lamps on the room switches, moonlight through the windows and a filmic grade.
+
+| Check | Result (Evidence/House17 unless noted) |
+|---|---|
+| Editor build, Blueprint compile, data validation | Passed. Only the known VRM4U sample error |
+| Editor automation | House.Route, Shop.Route, Checkpoint, Progression all Success. Shop.Route clicks the pause menu's Settings button and hovers a settings row through the HUD's own hit areas |
+| Package, full cook | 0 errors, 0 warnings; DLSS (nvngx_dlss.dll) and FSR runtime DLLs staged |
+| Packaged survey | House.Route 129.3 s and Shop.Route 131.5 s, Success, 84 screenshots (HouseSurvey-20261214-000403) |
+| Packaged run with sound on | Both routes Success; 0 "orphaned" looping-sound warnings (House17/SoundOn) |
+| Upscaler selection in the packaged game | Auto picks DLSS on the RTX 5070 Ti; -Upscaler=TSR/DLSS/FSR each logged as active |
+
+Failures found and fixed on the way: a lamp-shade material collected by the garbage collector crashed the packaged game when a hunt put every light out (House.cpp SetOn; HouseSurvey-20261213-232829). The shades are now held in a UPROPERTY. The DLSS helper library always answered "unsupported" in packaged builds (called before its PostEngineInit); detection now falls back to the NVIDIA RHI plus the plugin's console variable.
+
+Screenshots reviewed (HouseSurvey-20261214-000403): 830 living room (CRT on a carved console under three pictures, lit table lamp, rug, parquet), 834 study (scanned bookshelf filled with book sets, desk lamp pool), 842 child's room (lamp, toys, bookshelf).
+
+Not verified: audio by ear, DLSS/FSR image quality by eye, frame generation (blocked, KNOWN_ISSUES.md), real mouse hardware, full traversal.

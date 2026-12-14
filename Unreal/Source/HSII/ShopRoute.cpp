@@ -112,8 +112,15 @@ public:
    case 32: Check(P->Panel==0,TEXT("Evidence closed"));At(-250,-470);Tap(EKeys::E);Step=33;return false;
    case 33: Check(P->State->Receipt&&P->Panel==9,TEXT("Receipt inspected"));Tap(EKeys::E);break;
    case 34: Check(P->Panel==0,TEXT("Inspection closed"));Tap(EKeys::Gamepad_FaceButton_Right);break;
-   case 35: Check(P->Panel==8,TEXT("Pause menu"));Tap(EKeys::S);break;
-   case 36: Check(P->Panel==3,TEXT("Settings from pause"));Tap(EKeys::Down);break;
+   // Mouse: click the pause menu's Settings button, then hover the second settings row (the HUD's own areas).
+   case 35: Check(P->Panel==8,TEXT("Pause menu"));
+    if(const FMenuHit* B=P->FindMenuHit(EKeys::S)){P->TestMouse=B->Box.GetCenter();P->TestMouseSet=P->TestClick=true;}
+    else{Check(false,TEXT("Pause menu has a clickable Settings button"));Tap(EKeys::S);}
+    break;
+   case 36: Check(P->Panel==3,TEXT("Settings from pause (mouse click)"));
+    if(const FMenuHit* R=P->FindMenuHit(EKeys::Enter,1)){P->TestMouse=R->Box.GetCenter();P->TestMouseSet=true;}
+    else{Check(false,TEXT("Settings rows are clickable"));Tap(EKeys::Down);}
+    break;
    case 37: Check(P->Row==1,TEXT("Settings row"));Tap(EKeys::Gamepad_FaceButton_Right);break;
    case 38: Check(P->Panel==8,TEXT("Back to pause"));Tap(EKeys::Enter);break;
    case 39: Check(P->Panel==0,TEXT("Resumed"));Tap(EKeys::F5);Step=7;return false;

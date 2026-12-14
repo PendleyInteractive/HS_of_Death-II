@@ -1,0 +1,10 @@
+{
+  "_note": "The thing in the house is the guilt of not saving them. No character names: lines stay outside canon. Mood -> lines.",
+  "ambient": ["You could have saved them.", "Count them again.", "Nobody is coming.", "Still awake?", "You let go of them.", "Say their names."],
+  "haunt": ["It's your fault.", "You were too late.", "They waited for you.", "Lights out."],
+  "spot": ["I see you.", "There you are.", "Found you."],
+  "approach": ["Closer.", "I'm coming.", "Don't run. You always run."],
+  "hidden": ["I can hear you breathing.", "You can't hide from this.", "I know you're in here."],
+  "survived": ["Next time.", "Tomorrow, then."],
+  "death": ["Too late. Again."]
+}

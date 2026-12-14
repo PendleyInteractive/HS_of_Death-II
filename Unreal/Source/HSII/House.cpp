@@ -6,6 +6,7 @@
 #include "Sound/SoundBase.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/AudioComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -17,6 +18,11 @@ int32 AShopPawn::RoomAt(const FVector& P) const{
  for(int32 i=0;i<Rooms.Num();++i)
   if(Rooms[i].Box.IsInsideOrOn(P)||(Rooms[i].Box2.IsValid&&Rooms[i].Box2.IsInsideOrOn(P)))return i;
  return -1;
+}
+void FHouseRoom::SetOn(bool On){
+ if(Lamp)Lamp->SetVisibility(On);
+ for(auto* L:Extra)if(L)L->SetVisibility(On);
+ for(auto* M:Shades)if(M)M->SetVectorParameterValue(TEXT("Glow"),On?FLinearColor(1.6f,1.1f,.6f):FLinearColor::Black);
 }
 bool AShopPawn::RoomLit(int32 i) const{
  return State&&Rooms.IsValidIndex(i)&&State->Power&&!Haunting&&(State->LightsOn>>i&1)&&!(State->DeadBulbs>>i&1);
@@ -44,9 +50,10 @@ void AShopPawn::ApplyHouse(){
  LockDigits=LockCount=Wheel=0;
  if(Haunting)EndHaunt(false);
  if(HideIndex>=0)Hide(-1);
- for(int32 i=0;i<Rooms.Num();++i)if(Rooms[i].Lamp)Rooms[i].Lamp->SetVisibility(RoomLit(i));
+ for(int32 i=0;i<Rooms.Num();++i)Rooms[i].SetOn(RoomLit(i));
  for(auto& I:Items)if(I.Actor)I.Actor->SetActorHiddenInGame(State->Taken.Contains(I.Id));
  if(Peeker)Peeker->SetActorHiddenInGame(true);
+ ResetEvents();
  SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
  if(auto C=Cast<APlayerController>(GetController()))C->SetControlRotation(FRotator(0,State->Yaw,0));
  Torch->SetVisibility(State->Battery>0&&Torch->IsVisible());
@@ -111,10 +118,10 @@ void AShopPawn::DirectorEvent(int32 Kind){
    if(Rooms.IsValidIndex(Here)){Rooms[Here].Flicker=2.2f;Cue(TEXT("static_burst"),Rooms[Here].Lamp->GetComponentLocation(),.6f);Caption=TEXT("[The light buzzes]");}
    Hurt(3);break;
   case 4: // Something whispers right behind you.
-   Cue(TEXT("whisper_behind"),Me+Back*70+FVector(0,0,60));Hurt(6);break;
+   Whisper(TEXT("ambient"),Me+Back*70+FVector(0,0,60));Hurt(6);break;
   case 5: // The bulb here blows, for good.
    if(RoomLit(Here)){State->DeadBulbs|=1<<Here;Cue(TEXT("glass_break_01"),Rooms[Here].Lamp->GetComponentLocation());Caption=TEXT("[The bulb bursts]");Hurt(8);}
-   else{Cue(TEXT("whisper_behind"),Me+Back*120);Hurt(5);}
+   else{Whisper(TEXT("ambient"),Me+Back*120);Hurt(5);}
    break;
   case 6: // The fuse trips. Every light in the house dies until someone goes down to the basement.
    if(State->Power){State->Power=false;Cue(TEXT("thud_01"),FuseAt+FVector(0,0,180),.7f);Caption=TEXT("[A clunk under the floor. The power is out]");Hurt(6);}
@@ -139,6 +146,104 @@ void AShopPawn::DirectorEvent(int32 Kind){
    Caption=TEXT("[Something scrabbles inside the wall]");Hurt(4);break;
   case 8: // It is in your face.
    LungeCooldown=90;Scare();Hurt(15);break;
+  case 11: // The television in the living room switches itself on to a blank channel.
+   if(HouseTvScreen&&HouseTvClock<=0){
+    HouseTvScreen->SetActorHiddenInGame(false);HouseTvLight->SetIntensity(900);HouseTvClock=7;
+    Cue(TEXT("static_burst"),HouseTvScreen->GetActorLocation(),.85f);Caption=TEXT("[The television switches itself on]");Hurt(5);
+   }else{Cue(TEXT("knock_three"),Me+Back*300);Hurt(2);}
+   break;
+  case 12:{ // A picture comes off the wall, on your floor if one is still hanging there.
+   int32 Pick=-1;
+   for(int32 i=0;i<Frames.Num();++i)if(FrameFall[i]<0&&(Pick<0||FMath::Abs(FrameFloor[i]-(Me.Z-92))<100))Pick=i;
+   if(Pick>=0){FrameFall[Pick]=0;Hurt(5);}
+   else{Cue(TEXT("thud_01"),Me+Back*400);Caption=TEXT("[Something heavy falls]");Hurt(4);}
+   break;}
+  case 13: // Behind you, in the mirror only. Elsewhere, water drips upstairs and a whisper follows.
+   if(MirrorFigure&&Here==8){
+    FVector At=Me+(Me-MirrorAt).GetSafeNormal2D()*110;At.Z=Me.Z-92;
+    MirrorFigure->SetActorLocationAndRotation(At,FRotator(0,180,0));MirrorFigure->SetActorHiddenInGame(false);
+    if(MirrorGlow)MirrorGlow->SetIntensity(140);
+    MirrorClock=6;MirrorSeen=false;Hurt(3);
+   }else{Whisper(TEXT("ambient"),Me+Back*90);Hurt(5);}
+   break;
+  case 14:{ // The study doorway is gone. Only while you are not looking at it, and never with you inside.
+   const FVector Doorway=FVector(-200,HouseY-100,110);
+   const bool Looking=FVector::DotProduct(GetControlRotation().Vector(),(Doorway-Me).GetSafeNormal())>.35f;
+   if(DoorPlug&&DoorGone<=0&&Here!=5&&!Looking&&HDoors.IsValidIndex(4)){
+    HDoors[4].Leaf->SetActorHiddenInGame(true);HDoors[4].Leaf->SetActorEnableCollision(false);
+    DoorPlug->SetActorHiddenInGame(false);DoorPlug->SetActorEnableCollision(true);DoorGone=45;
+    Cue(TEXT("chair_squeaky"),Doorway,.45f);Caption=TEXT("[Wood groans somewhere downstairs]");Hurt(3);
+   }else{Cue(TEXT("footsteps_slow"),Me+Back*200,.8f);Hurt(3);}
+   break;}
+ }
+}
+
+int32 AShopPawn::PickEvent(int32 Tier){
+ static const TArray<int32> Pool[]={{0,1,3,9,1,11,12},{0,1,2,3,4,9,10,11,12,13},{2,3,4,5,6,7,10,12,13,14},{4,5,7,8,2,10,13,14}};
+ const auto& P=Pool[FMath::Clamp(Tier,0,3)];
+ int32 Kind=P[0];
+ for(int32 Try=0;Try<8;++Try){
+  Kind=P[Dice.RandRange(0,P.Num()-1)];
+  if(Kind==8&&LungeCooldown>0)Kind=7;
+  if(Kind==6&&!State->FuseReset)Kind=3;
+  if(!Recent.Contains(Kind))break;
+ }
+ Recent.Add(Kind);if(Recent.Num()>3)Recent.RemoveAt(0);
+ return Kind;
+}
+
+void AShopPawn::ResetEvents(){
+ HouseTvClock=0;MirrorClock=0;DoorGone=0;Recent.Reset();
+ if(HouseTvScreen)HouseTvScreen->SetActorHiddenInGame(true);
+ if(HouseTvLight)HouseTvLight->SetIntensity(0);
+ for(int32 i=0;i<Frames.Num();++i){FrameFall[i]=-1;if(Frames[i])Frames[i]->SetActorTransform(FrameRest[i]);}
+ if(MirrorFigure)MirrorFigure->SetActorHiddenInGame(true);
+ if(MirrorGlow)MirrorGlow->SetIntensity(0);
+ if(DoorPlug){DoorPlug->SetActorHiddenInGame(true);DoorPlug->SetActorEnableCollision(false);}
+ if(HDoors.IsValidIndex(4)&&HDoors[4].Leaf){HDoors[4].Leaf->SetActorHiddenInGame(false);HDoors[4].Leaf->SetActorEnableCollision(true);}
+}
+
+void AShopPawn::TickEvents(float Dt,const FVector& Eye,const FVector& Gaze){
+ auto Facing=[&](const FVector& At){return FVector::DotProduct(Gaze,(At-Eye).GetSafeNormal());};
+ if(HouseTvClock>0){
+  HouseTvClock-=Dt;
+  if(HouseTvLight)HouseTvLight->SetIntensity(HouseTvClock<=0?0.f:Steady?700.f:500.f+400.f*FMath::Abs(FMath::Sin(GetWorld()->GetTimeSeconds()*17)));
+  if(HouseTvClock<=0&&HouseTvScreen)HouseTvScreen->SetActorHiddenInGame(true);
+ }
+ for(int32 i=0;i<Frames.Num();++i){
+  if(FrameFall[i]<0||FrameFall[i]>=1||!Frames[i])continue;
+  const float Before=FrameFall[i];
+  FrameFall[i]=FMath::Min(1.f,FrameFall[i]+Dt/.55f);
+  const float T=FrameFall[i]*FrameFall[i];
+  const FTransform& R=FrameRest[i];
+  const FVector Hang=R.GetLocation();
+  // Slide down the wall, kick out at the base and settle leaning back against it, face down at an angle.
+  const FVector End(Hang.X,Hang.Y-22,FrameFloor[i]+R.GetScale3D().Z*50*.82);
+  Frames[i]->SetActorLocationAndRotation(FMath::Lerp(Hang,End,T),FRotator(0,0,-35*T));
+  if(Before<.05f&&FrameFall[i]>=.05f){Cue(TEXT("chair_squeaky"),Hang,1.6f);Caption=TEXT("[A nail gives]");}
+  if(FrameFall[i]>=1){Cue(TEXT("glass_break_01"),End);Caption=TEXT("[A picture smashes on the floor]");}
+ }
+ const bool InBathroom=RoomAt(Eye-FVector(0,0,64))==8&&Panel==0;
+ if(MirrorCam&&MirrorCam->bCaptureEveryFrame!=InBathroom)MirrorCam->bCaptureEveryFrame=InBathroom;
+ if(MirrorClock>0&&MirrorFigure){
+  MirrorClock-=Dt;
+  if(!MirrorSeen&&Facing(MirrorAt)>.85f){
+   MirrorSeen=true;MirrorClock=FMath::Min(MirrorClock,1.1f);
+   Cue(TEXT("stinger_braam"),MirrorAt);State->Sanity=FMath::Max(0.f,State->Sanity-10);
+  }
+  // Turning round finds nothing.
+  if(MirrorClock<=0||(MirrorSeen&&Facing(MirrorFigure->GetActorLocation()+FVector(0,0,150))>.7f)){
+   MirrorFigure->SetActorHiddenInGame(true);MirrorClock=0;if(MirrorGlow)MirrorGlow->SetIntensity(0);
+  }
+ }
+ if(DoorGone>0){
+  DoorGone-=Dt;
+  const FVector Doorway=FVector(-200,HouseY-100,110);
+  if(DoorGone<=0&&Facing(Doorway)>.35f&&FVector::Dist(Eye,Doorway)<1200)DoorGone=1; // never in sight
+  else if(DoorGone<=0){
+   DoorPlug->SetActorHiddenInGame(true);DoorPlug->SetActorEnableCollision(false);
+   HDoors[4].Leaf->SetActorHiddenInGame(false);HDoors[4].Leaf->SetActorEnableCollision(true);
+  }
  }
 }
 
@@ -177,14 +282,16 @@ void AShopPawn::StartHaunt(){
  HuntDestination=-1;HuntPath.Reset();HuntStep=0;
  if(Ghost)Ghost->SetActorHiddenInGame(true);
  Haunting=true;HauntClock=0;Chasing=false;HeardClock=0;StunClock=-1;
- for(auto& R:Rooms)if(R.Lamp)R.Lamp->SetVisibility(false);
- Cue(TEXT("whisper_found"),GetActorLocation()-GetActorForwardVector()*100);
+ // The hunter routes through the study doorway: a plastered-over door comes back first.
+ if(DoorGone>0&&DoorPlug&&HDoors.IsValidIndex(4)){DoorGone=0;DoorPlug->SetActorHiddenInGame(true);DoorPlug->SetActorEnableCollision(false);HDoors[4].Leaf->SetActorHiddenInGame(false);HDoors[4].Leaf->SetActorEnableCollision(true);}
+ for(auto& R:Rooms)R.SetOn(false);
+ Whisper(TEXT("haunt"),GetActorLocation()-GetActorForwardVector()*100);WasChasing=false;
  Message=TEXT("Every light in the house goes out at once.");Notice=3;
 }
 void AShopPawn::EndHaunt(bool Survived){
  Haunting=false;Chasing=false;SinceHunt=0;
  if(Ghost){Ghost->SetActorHiddenInGame(true);Ghost->SetActorLocation(FVector(0,HouseY,-5000));}
- if(Survived&&State){State->Sanity=FMath::Min(100.f,State->Sanity+15);Message=TEXT("It's gone. For now.");Notice=3;}
+ if(Survived&&State){State->Sanity=FMath::Min(100.f,State->Sanity+15);Message=TEXT("It's gone. For now.");Notice=3;Whisper(TEXT("survived"),GetActorLocation()+FVector(0,0,300));}
 }
 
 void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
@@ -235,9 +342,10 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  for(int32 i=0;i<Rooms.Num();++i){
   auto& R=Rooms[i];R.Flicker=FMath::Max(0.f,R.Flicker-Dt);
   const bool On=RoomLit(i)&&(R.Flicker<=0||Steady||FMath::Sin(GetWorld()->GetTimeSeconds()*37+i)>.2f);
-  if(R.Lamp&&R.Lamp->IsVisible()!=On)R.Lamp->SetVisibility(On);
+  if(R.Lamp&&R.Lamp->IsVisible()!=On)R.SetOn(On);
  }
 
+ TickEvents(Dt,Eye,Gaze);
  if(State->Chapter>1){
   for(int32 i=0;i<2&&HDoors.IsValidIndex(i);++i)HDoors[i].Target=1;
   TickMemory(C,Use);return;
@@ -335,12 +443,7 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
   DirectorClock-=Dt;
   if(State->FuseReset&&ShopRules::HuntStarts(State->Sanity,SinceHunt)){StartHaunt();}
   else if(DirectorClock<=0){
-   static const TArray<int32> Pool[]={{0,1,3,9,1},{0,1,2,3,4,9,10},{2,3,4,5,6,7,10},{4,5,7,8,2,10}};
-   int32 Kind=Pool[Tier][Dice.RandRange(0,Pool[Tier].Num()-1)];
-   if(Kind==8&&LungeCooldown>0)Kind=7;
-   if(Kind==6&&!State->FuseReset)Kind=3;
-   if(Kind==LastEvent)Kind=LastEvent==10?1:10;
-   DirectorEvent(Kind);
+   DirectorEvent(PickEvent(Tier));
    DirectorClock=ShopRules::DirectorGap(Tier)*Dice.FRandRange(.7f,1.3f);
   }
  }
@@ -419,11 +522,17 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
    if(Alert&&Remaining<=2*ShopRules::GhostSpeed(true)&&!Hidden){
     Message=TEXT("Footsteps closing in!");Notice=.25f;
    }
+   // It talks as it hunts: the moment it sees you, while it closes in, and outside your hiding place.
+   WhisperClock+=Dt;
+   if(Chasing&&!WasChasing)Whisper(TEXT("spot"),GP+FVector(0,0,200));
+   else if(Hidden&&Gap<450&&WhisperClock>7)Whisper(TEXT("hidden"),GP+FVector(0,0,190));
+   else if(Alert&&!Hidden&&Gap<900&&WhisperClock>6)Whisper(TEXT("approach"),GP+FVector(0,0,200));
+   WasChasing=Chasing;
    StalkerCue-=Dt;
-   if(Gap<600&&StalkerCue<=0){Cue(Alert?TEXT("heartbeat_fast"):TEXT("breathing"),GP+FVector(0,0,150));StalkerCue=1.3f;}
+   if(Gap<600&&StalkerCue<=0){Cue(Alert?TEXT("heartbeat_fast"):TEXT("breathing"),Alert?Eye:GP+FVector(0,0,150));StalkerCue=1.3f;}
    if(StunClock<0&&ShopRules::Caught(Gap)&&(Sees||(Hidden&&Alert&&Here==RoomAt(Me)))){
     if(Hidden)Hide(-1);
-    EndHaunt(false);Die(TEXT("It found you."));return;
+    EndHaunt(false);Whisper(TEXT("death"),Eye);Die(TEXT("It found you."));return;
    }
    if(HauntClock>=3.f+ShopRules::HuntLength())EndHaunt(true);
   }
@@ -462,7 +571,8 @@ void AShopPawn::TickMemory(APlayerController* C,bool Use){
   if(FMath::Abs(Me.Z-92)<100&&Near(-575,HouseY+320))HousePrompt=TEXT("Two cups. The dining room is next door.");
   if(FMath::Abs(Me.Z-92)<100&&Near(-50,HouseY+350))HousePrompt=TEXT("Four books, three loose sheets. The cups come first.");
   if(Near(820,HouseY)&&FMath::Abs(Me.Z-92)<100&&EnterCode(243,TEXT("CUPS   /   BOOKS   /   SHEETS"))){
-   Travel({-330,-6000,100},0);Scare();
+   // The street at its grey hour: the walk scene, or a scare if the local story file lacks it.
+   Travel({-330,-6000,100},0);if(!PlayScene(TEXT("s_walk")))Scare();
   }
  }else if(Zone==1){
   HousePrompt=State->Chapter==2?TEXT("Find the school on the left."):TEXT("Walk to the last door on the street.");
@@ -494,28 +604,32 @@ void AShopPawn::TickMemory(APlayerController* C,bool Use){
 }
 
 void AShopPawn::MixHouse(){
- if(!State->House||Panel!=0||Volume<=0){
-  if(FloorTone&&FloorTone->IsPlaying())FloorTone->Stop();
-  if(Dread&&Dread->IsPlaying())Dread->Stop();
-  return;
- }
- const double Height=GetActorLocation().Z;
- const int32 Index=Height<0?0:Height>330?2:1;
- const TCHAR* Beds[]={TEXT("jorisvermeer_intense_horror_game_ambience_418842"),
-  TEXT("thellywellyn_horror_ambience_7_312752"),TEXT("universfield_horror_background_atmosphere_022_440853")};
- auto Layer=[&](TObjectPtr<UAudioComponent>& Channel,const TCHAR* Key,float Gain,bool Changed){
-  if(!Channel){
-   Channel=NewObject<UAudioComponent>(this);Channel->bAutoActivate=false;
-   Channel->bAllowSpatialization=false;Channel->RegisterComponent();Changed=true;
-  }
-  if(Changed){
-   Channel->Stop();
-   const FString Path=FString::Printf(TEXT("/Game/Archive/game/audio/music/%s.%s"),Key,Key);
-   Channel->SetSound(LoadObject<USoundBase>(nullptr,*Path));
-  }
-  Channel->SetVolumeMultiplier(Volume*Gain);
-  if(!Channel->IsPlaying()&&GetWorld()->GetAudioDeviceRaw())Channel->Play();
- };
- Layer(FloorTone,Beds[Index],.12f,Index!=ToneIndex);ToneIndex=Index;
- Layer(Dread,TEXT("drone_dread"),.015f+.24f*(1-State->Sanity*.01f),false);
+ // The house has no ambience: silence, so every real sound lands. Anything left playing is stopped.
+ if(FloorTone&&FloorTone->IsPlaying())FloorTone->Stop();
+ if(Dread&&Dread->IsPlaying())Dread->Stop();
+}
+
+// Lines match Tools/audio/whisper_lines.json; sounds are /Game/Audio2/h2_w_<mood>_<n>.
+void AShopPawn::Whisper(const TCHAR* Mood,FVector Where){
+ struct FMood{const TCHAR* Name;TArray<const TCHAR*> Lines;};
+ static const FMood Moods[]={
+  {TEXT("ambient"),{TEXT("You could have saved them."),TEXT("Count them again."),TEXT("Nobody is coming."),TEXT("Still awake?"),TEXT("You let go of them."),TEXT("Say their names.")}},
+  {TEXT("haunt"),{TEXT("It's your fault."),TEXT("You were too late."),TEXT("They waited for you."),TEXT("Lights out.")}},
+  {TEXT("spot"),{TEXT("I see you."),TEXT("There you are."),TEXT("Found you.")}},
+  {TEXT("approach"),{TEXT("Closer."),TEXT("I'm coming."),TEXT("Don't run. You always run.")}},
+  {TEXT("hidden"),{TEXT("I can hear you breathing."),TEXT("You can't hide from this."),TEXT("I know you're in here.")}},
+  {TEXT("survived"),{TEXT("Next time."),TEXT("Tomorrow, then.")}},
+  {TEXT("death"),{TEXT("Too late. Again.")}}};
+ const FMood* M=nullptr;
+ for(const FMood& X:Moods)if(FCString::Strcmp(X.Name,Mood)==0)M=&X;
+ if(!M)return;
+ int32& Last=LastLine.FindOrAdd(Mood,-1);
+ int32 Pick=Dice.RandRange(0,M->Lines.Num()-1);
+ if(M->Lines.Num()>1&&Pick==Last)Pick=(Pick+1)%M->Lines.Num();
+ Last=Pick;WhisperClock=0;
+ Caption=FString::Printf(TEXT("[Whisper: \"%s\"]"),M->Lines[Pick]);CaptionTime=2.5f;
+ const FString Name=FString::Printf(TEXT("h2_w_%s_%d"),Mood,Pick);
+ if(Volume>0)
+  if(auto S=LoadObject<USoundBase>(nullptr,*FString::Printf(TEXT("/Game/Audio2/%s.%s"),*Name,*Name)))
+   UGameplayStatics::PlaySoundAtLocation(this,S,Where,Volume,1.f,0.f,Spatial);
 }

@@ -282,3 +282,19 @@ The Python import commandlet loaded 187 assets and wrote the same number of .uas
 ## Kitchen radio
 
 Tools/blender/valve_radio.py generated SM_ValveRadio.fbx with Blender 5.3.1. Unreal/import_radio.py loaded it as /Game/Env/Props/SM_ValveRadio with five materials. The FBX remains in Unreal/Saved/Radio. No Fab purchases or imports were made for this build.
+
+## Third-party assets and SDKs | 2026-12-14
+
+| What | Source | License | In the repo? | How to rebuild |
+|---|---|---|---|---|
+| 12 scanned 2K surfaces (old_wood_floor, decrepit_wallpaper, dirty_carpet, white_plaster_rough_01, worn_tile_floor, dirty_tiles, concrete_floor_worn_001, worn_plaster_wall, concrete_wall_004, fabric_pattern_05 (col_01), worn_planks, peeling_painted_wall) | Poly Haven, polyhaven.com | CC0 | Imported .uasset in Content/Env/Textures/T_PH* | Unreal/import_polyhaven.py |
+| 10 furniture models (sofa_03, old_bed_frame, dining_chair_02, painted_wooden_nightstand, drawer_cabinet, vintage_grandfather_clock_01, Rockingchair_01, side_table_01, vintage_oil_lamp, wall_clock) | Poly Haven | CC0 | Imported .uasset in Content/Env/PropsPH | Tools/blender/polyhaven_props.py, then Unreal/import_polyhaven.py |
+| AMD FSR Upscaling plugin 4.1.2 (FSR-580 build, ported to UE 5.9) | gpuopen.com/learn/ue-fsr | MIT | No (Unreal/.gitignore) | Tools/install_upscalers.py |
+| NVIDIA DLSS 4.5 plugin 8.9.1 (UE 5.9 Preview 2 beta: DLSS, StreamlineCore, StreamlineDLSSG, StreamlineReflex, StreamlineNGXCommon) | developer.nvidia.com/rtx/dlss/get-started | NVIDIA RTX SDK EULA, accepted by the owner on 2026-12-14 | No (Unreal/.gitignore; the EULA restricts redistribution of the package) | Tools/install_upscalers.py |
+
+| Second set, lived-in house (2026-12-14, owner approved): 6 surfaces (plastered_wall_04, beige_wall_001, herringbone_parquet, laminate_floor_02, long_white_tiles, floor_tiles_06) and 51 models: furniture (Television_01, ClassicConsole_01, CoffeeTable_01, ArmChair_01, painted_wooden_cabinet, Shelf_01, WoodenTable_03, wooden_table_02, wooden_crate_02, cardboard_box_01, steel_frame_shelves_01, ornate_mirror_01, wooden_ladder, desk_lamp_arm_01) and clutter (books, picture frames, plants, vases, tea set, wine, clocks, stationery, toys, kitchenware, fruit, cleaning bottles, tools, tyre, rubbish bags, suitcases) | Poly Haven | CC0 | Imported .uasset in Content/Env/Textures/T_PH* and Content/Env/PropsPH | Tools/blender/polyhaven_props.py, then Unreal/import_polyhaven.py |
+| SM_TableLamp (ceramic body, brass neck, fabric shade) | Modelled in Tools/blender/polyhaven_props.py | Original | Imported .uasset | same |
+
+The second set replaces the modelled table, desk, crate (two stacked boxes) and bookshelf (Shelf_01 filled with book sets found by ray-casting its boards) by name. The living-room TV is now a CRT on a console; the TV event's screen sits on the CRT's glass.
+
+Downloads stay outside the repo in C:\Users\young\Documents\UnrealDev\Downloads-PolyHaven and Downloads-Upscalers. The original Blender props in /Game/Env/Props remain as fallbacks; the game loads /Game/Env/PropsPH first. Seven Poly Haven pieces were left out: dining_table, vintage_cabinet_01, wooden_bookshelf_worn, painted_wooden_table, vintage_wooden_drawer_01, coffee_table_round_01 and television_02. They would have had to be shrunk below 80% of real size to fit their slots, or television_02 would have moved the TV event's screen.
