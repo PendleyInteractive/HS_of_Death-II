@@ -24,3 +24,7 @@ One automated route per row (the full prelude plus both shop branches, about 70 
 |2160p 100%|11.05 / 14.78 / 15.61|7.2 / 41.2|97 / 100|6126 / 1460|
 
 Native 4K now holds p99 under 16.67 ms. Two changes since the earlier table: the material fix (instanced props no longer fall back to the default material), and the editor was closed for these runs. Because of the editor, the two tables are not directly comparable. The scenes are still greybox. Expect much higher costs once realistic assets and characters arrive.
+
+## SSD and House update | 2026-12-13
+
+Earlier frame measurements describe the previous shop only. The C: engine and project copy passed verification. No post-migration frame-rate or load-time results are available yet. Disk performance counters during concurrent work cannot establish a game frame rate.

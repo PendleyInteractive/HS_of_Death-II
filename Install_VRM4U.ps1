@@ -16,7 +16,7 @@ Expand-Archive -LiteralPath $Zip -DestinationPath $stage
 $descriptor=@(Get-ChildItem $stage -Recurse -Filter VRM4U.uplugin)
 if($descriptor.Count -ne 1){throw 'Missing or ambiguous plugin directory'}
 $dir=$descriptor[0].DirectoryName
-$engine=Get-Content D:\UE_5.9\Engine\Binaries\Win64\UnrealEditor.modules -Raw|ConvertFrom-Json
+$engine=Get-Content "$PSScriptRoot\..\UE_5.9\Engine\Binaries\Win64\UnrealEditor.modules" -Raw|ConvertFrom-Json
 $plugin=Get-Content "$dir\Binaries\Win64\UnrealEditor.modules" -Raw|ConvertFrom-Json
 if(!$engine.BuildId -or $engine.BuildId -ne $plugin.BuildId){throw 'Build IDs differ. Do not load incompatible binaries.'}
 New-Item -ItemType Directory -Force "$PSScriptRoot\Unreal\Plugins"|Out-Null

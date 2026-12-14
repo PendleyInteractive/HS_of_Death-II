@@ -218,3 +218,13 @@ Realism is still limited by the procedural assets. Scanned Fab or Megascans asse
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.
+
+## SSD verification | 2026-12-13
+
+C:\Users\young\Documents\UnrealDev\HS_of_Death_II is the active project. Evidence below resides in Evidence/House13 there. The older D: editor compile was cancelled after the SSD migration. The D: copy contains the earlier source.
+
+- Project generation succeeded (SSDGenerate.txt). Native rules passed (SSDRules.txt). Initial UBA resource and response file errors were resolved with local compilation in the project launchers. Editor target and Blender radio import passed (SSDImport2.txt and RadioImport.log, five material slots).
+- Blueprint compilation reported zero errors and 157 warnings. Data validation flagged the existing missing Humanoid reference in VRM4U's sample RIG_VRoidSimple. No other asset check errors were reported (SSDTests.txt, DataValidation.log).
+- The initial graphics launch could not write to the shader worker folder (ShaderFailure.log). Retried with in-process compilation. Both automation runs exited 0. All four tests passed with NullRHI (LogicReport/index.json), then with graphics (EditorAutomation.json, EditorAutomation.log). The graphics run logged a concurrent editor MCP listener port conflict and EOS networking errors. No visual or audio conclusions follow from automation success.
+- House.Route took 80.14 seconds headless and 87.60 with graphics. It exercises the closed kitchen threshold, checks two cross-floor waypoint lists, tests chapter one, rejects 000, enters the correct table count, goes to the library and shop, and solves the reversed sequence. Shop.Route took 131.82 and 131.40 seconds. Shop.Checkpoint and Shop.Progression passed in both runs. The gameplay tests inject input events and teleport between stations. They do not establish unrestricted traversal, hardware controls or final character appearance.
+- First Windows cook reported Zen commit errors when a concurrent editor exited. The build script now lets UAT manage Zen rather than depending on a separate editor's server.

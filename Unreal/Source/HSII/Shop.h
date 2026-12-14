@@ -24,6 +24,8 @@ public:
  UPROPERTY() TArray<FString> Story;
  // THE HOUSE (Visage-style mode). Saved only at candles.
  UPROPERTY() bool House=false;
+ UPROPERTY() int32 Chapter=1;
+ UPROPERTY() int32 MemoryStep=0;
  UPROPERTY() float Sanity=100.f;
  UPROPERTY() float Battery=100.f;
  UPROPERTY() int32 Pills=0;
@@ -165,11 +167,21 @@ public:
  bool Lit(const FVector& P) const;
  bool RoomLit(int32 Index) const;
  float FuseClock=0.f, EndClock=0.f;
+ int32 LockDigits=0,LockCount=0,Wheel=0;
+ void TickMemory(APlayerController* C,bool Use);
+ UPROPERTY() TObjectPtr<class UAudioComponent> FloorTone;
+ UPROPERTY() TObjectPtr<class UAudioComponent> Dread;
+ int32 ToneIndex=-1;
+ void MixHouse();
  void StartHouse();
  void ApplyHouse();
  void TickHouse(float Dt,class APlayerController* C,bool Use);
  // Director events: 0 knock, 1 footsteps, 2 slam, 3 flicker, 4 whisper, 5 bulb, 6 fuse, 7 peek, 8 lunge.
  void DirectorEvent(int32 Kind);
+ TArray<FVector> HuntPath;
+ int32 HuntDestination=-1;
+ float HuntStep=0;
+ void PlanHunt(int32 From,int32 To);
  void StartHaunt();
  void EndHaunt(bool Survived);
  void Hide(int32 Index);

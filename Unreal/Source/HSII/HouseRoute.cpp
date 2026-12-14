@@ -18,8 +18,9 @@
 // The director is switched off for determinism; its events are fired directly.
 class FHouseRoute final : public IAutomationLatentCommand {
  FAutomationTestBase* Test;
- double Deadline=FPlatformTime::Seconds()+240;
+ double Deadline=FPlatformTime::Seconds()+480;
  float Next=0, Mark=0, SaveSanity=0;
+ int32 Survey=0,Passage=0;
  int32 Step=0, Sub=0, Count=0;
  const bool Capture=FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"));
  FKey Held;
@@ -60,6 +61,48 @@ public:
    case 0: Check(P->Panel==1,TEXT("Main menu"));Tap(EKeys::Enter);break;
    case 1: Check(P->Panel==2&&P->State->House,TEXT("House opening card"));Shot();Tap(EKeys::Enter);break;
    case 2:
+    if(Capture&&FParse::Param(FCommandLine::Get(),TEXT("HSIIRooms"))&&Survey<=56){
+     static const FVector2D Positions[]={{730,0},{-735,175},{110,175},{310,180},{-480,-180},{-85,-185},{80,-140},
+       {730,0},{-400,175},{95,180},{355,185},{-130,-180},{365,-360},{470,310}};
+     const int32 Index=Survey/4;
+     if(Survey==56){
+      P->Torch->SetVisibility(false);P->StartHouse();Next+=.5f;
+     }else if(Survey%2==0){
+      const bool Dark=Survey%4==2;
+      P->State->LightsOn=Dark?0:1<<Index;P->Torch->SetVisibility(Dark);
+      FVector Focus=P->Rooms[Index].Box.GetCenter();
+      Focus.Z=Index==13?-230:Index>=7?450:110;
+      if(Index==0||Index==7)Focus.X=-600;
+      StandLook(Positions[Index].X,Positions[Index].Y,Focus);
+      Next+=1.2f;
+     }else{
+      Check(P->RoomAt(P->GetActorLocation())==Index,TEXT("Survey camera in room"));
+      Check(P->Rooms[Index].Lamp->IsVisible()==(Survey%4==1),TEXT("Survey lighting"));
+      Shot();
+     }
+     ++Survey;return false;
+    }
+    if(Passage==0&&P->Ghost&&P->HDoors.Num()==10){
+     P->DirectorOn=false;StandLook(40,0,FVector(-575,HY+100,120));
+     P->HDoors[0].Open=P->HDoors[0].Target=0;
+     P->StartHaunt();P->HauntClock=3.1f;
+     P->Ghost->SetActorHiddenInGame(false);
+     P->Ghost->SetActorLocation(FVector(-575,HY+240,0));
+     Mark=World->GetTimeSeconds();Passage=1;return false;
+    }
+    if(Passage==1){
+     const FVector At=P->Ghost->GetActorLocation();
+     if(At.Y>HY+45&&World->GetTimeSeconds()-Mark<5)return false;
+     Check(At.Y<=HY+45&&FMath::Abs(At.X+575)<45,TEXT("Hunter crosses kitchen threshold"));
+     Check(P->HDoors[0].Target==1&&P->HDoors[0].Open>.8f,TEXT("Hunter opens closed kitchen door"));
+     Check(P->HDoors[1].Target==1,TEXT("Dining door unchanged"));
+     P->EndHaunt(false);P->StartHouse();Passage=2;Next+=.5f;return false;
+    }
+    P->PlanHunt(1,10);
+    Check(P->HuntPath.Num()>=8&&P->HuntPath[0].X==-575&&P->HuntPath.Last().X==525,TEXT("Kitchen to bedroom via stairs"));
+    P->PlanHunt(12,13);
+    Check(P->HuntPath.Num()>=10&&P->HuntPath[0].Y==HY-450&&P->HuntPath.Last().Z==-340,TEXT("Box room to basement"));
+    P->HuntPath.Reset();
     Check(P->Panel==0,TEXT("Playing"));Check(P->Rooms.Num()==14&&P->HDoors.Num()==10&&P->Items.Num()==8&&P->Candles.Num()==3,TEXT("House built"));
     Check(P->RoomAt(P->GetActorLocation())==10,TEXT("Wakes in the bedroom"));
     P->DirectorOn=false;Mark=P->State->Sanity;Next+=2.f;break;
@@ -108,8 +151,8 @@ public:
     StandLook(420,250,FVector(420,HY-200,120));break;
    case 18:{
     // Every director event, in the lit living room facing the open hall.
-    if(Sub==9){
-     Check(P->Events>=9,TEXT("Director events fired"));
+    if(Sub==11){
+     Check(P->Events>=11,TEXT("Director events fired"));
      Check(P->State->DeadBulbs>>3&1,TEXT("Bulb blew"));
      Check(P->ScareCount>Count,TEXT("Lunge scare"));
      P->State->Power=true;break;
@@ -146,8 +189,37 @@ public:
     P->DirectorOn=false;
     StandLook(450,430,P->DrawerAt+FVector(0,0,80));Tap(EKeys::E);break;
    case 29: Check(P->State->Ended,TEXT("Items in the drawer"));Next+=2.8f;break;
-   case 30: if(P->Panel==0)return false;Check(P->Panel==6,TEXT("End of chapter"));Shot();Tap(EKeys::Enter);break;
+   case 30: if(P->Panel==0)return false;Check(P->Panel==6,TEXT("End of chapter"));Shot();Tap(EKeys::N);break;
    case 31:
+    Check(P->State->Chapter==2&&P->AreaOf(P->GetActorLocation())==4,TEXT("Second chapter in house"));
+    StandLook(730,0,FVector(810,HY,120));Sub=0;Next+=.6f;break;
+   case 32:
+   case 38:{
+    if(Step==38&&Sub==0){
+     Check(P->AreaOf(P->GetActorLocation())==3,TEXT("Shop threshold"));
+     P->SetActorLocation({100,350,92});
+    }
+    // Reject 000, then exercise the dial through input events.
+    const FString Sequence=Step==32?TEXT("EEE++E++++E+++E"):TEXT("++++E+E+++E");
+    if(Sub==3&&Step==32)Check(P->LockCount==0&&P->AreaOf(P->GetActorLocation())==4,TEXT("Rejected incorrect count"));
+    if(Sub<Sequence.Len()){Tap(Sequence[Sub++]==TEXT('+')?EKeys::Up:EKeys::E);return false;}
+    break;}
+   case 33:
+    Check(P->AreaOf(P->GetActorLocation())==1,TEXT("Cup, book and sheet count opens street"));
+    P->SetActorLocation({1390,-5800,92});Next+=1.f;break;
+   case 34: Tap(EKeys::E);break;
+   case 35:
+    Check(P->State->Chapter==3&&P->AreaOf(P->GetActorLocation())==2,TEXT("Library threshold"));
+    P->SetActorLocation({-510,12200,92});Tap(EKeys::E);break;
+   case 36:
+    Check(P->State->MemoryStep==1,TEXT("Photograph examined"));
+    P->SetActorLocation({-560,12000,92});Tap(EKeys::E);break;
+   case 37:
+    Check(P->AreaOf(P->GetActorLocation())==1,TEXT("Library return"));
+    P->SetActorLocation({3920,-6000,92});Tap(EKeys::E);Sub=0;break;
+   case 39:
+    Check(P->Panel==6&&P->State->Chapter==3,TEXT("Reversed sequence ends third chapter"));Shot();Tap(EKeys::Enter);break;
+   case 40:
     Check(P->Panel==1,TEXT("Back to menu"));
     P->DirectorOn=true;P->SlotPrefix.Empty();
     for(const TCHAR* Slot:{TEXT("HSII_auto"),TEXT("HSII_manual"),TEXT("HSII_settings")})UGameplayStatics::DeleteGameInSlot(Prefix+Slot,0);

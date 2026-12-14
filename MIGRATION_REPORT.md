@@ -30,3 +30,11 @@ Git base 6f369a3 contains the nine VRoid sources and 82 PNGs. The two original s
 All 180 supplementary files in LocalSources were checked against the backup. That folder, raw evidence, unpublished converted game assets and binaries stay local. A Git checkout alone cannot reproduce the playable package without the local assets. Run Import_Assets.bat after restoring LocalSources. The game depends on the library cover and sound effects. The 82 exported textures and the original shop material use Git LFS.
 
 The engine is at D:/UE_5.9. Use the project-local UBA_ROOT set in the batch files. Avoid staging DefaultEngine.ini from an editor session without reviewing generated AndroidFileServer credentials. Never commit that generated token.
+
+## SSD workspace | 2026-12-13
+
+Active development moved to C:\Users\young\Documents\UnrealDev\HS_of_Death_II with its sibling UE_5.9. Launch through Open_Editor.bat so the project selects the SSD engine. The Epic installation and older build evidence remain on D:. The project-scoped batch environment redirects DDC, Zen and UBA storage. No global cache preferences were edited.
+
+The directory copy compared 3,645 project files, the Blender export and 216,914 engine files by size and timestamp. Selected source files, local story JSON, the radio FBX, engine version and both editor executables passed separate SHA-256 checks. See the parent directory's 20261213-183541-* logs. Excluded historical builds, caches, project intermediates, old evidence and Launcher metadata. Preserve both drives. The C: working copy now contains newer edits.
+
+New controls for the optional non-canonical prototype chapters are N or gamepad Y after chapter one, then Up/Down or D-pad and E/A to operate the lock. Read the journal for clues. Enter/A still exits the end card to the menu.

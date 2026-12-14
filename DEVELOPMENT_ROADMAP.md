@@ -23,3 +23,13 @@
 - [ ] Run full traversal, physical controller and mouse/keyboard, manual settings, audio listening, interrupted-save, repeated transitions, and extended memory and asset-streaming tests.
 - [ ] Repeat profiling without competing editor memory use. Address native 4K and startup PSO hitches before release. Produce Shipping only after the validation gates pass.
 - [ ] Review branch for private assets and credentials. Push only when authenticated write access is available. Never merge into main automatically.
+
+## SSD migration and House changes | 2026-12-13
+
+- [x] Verify the active project and UE 5.9 installation copies on C:. Preserve D:.
+- [x] Rebuild HSIIEditor with local compiler processes. Export the radio with Blender and load it into Unreal with five slots.
+- [x] Both editor automation runs passed the new nightmare chapters and hunter crossing.
+- [ ] Check all 28 room captures and both packaged routes.
+- [ ] Validate pathing around furniture and stairs through continuous movement. Check audio by listening. Build out mirror, television, falling picture and changing-door events.
+- [ ] Verify nine VRM 1.0 exports, skin and animation in editor. No model exports were present during migration. The updated importer prefers SSSProfile, falling back to glTF.
+- [ ] Profile the updated house, finish graphics and accessibility checks and validate Shipping before distribution.
