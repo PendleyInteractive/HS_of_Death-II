@@ -3,6 +3,7 @@
 #  2. Furniture normalised by Tools/blender/polyhaven_props.py (Unreal/Saved/PolyHaven/SM_*.glb, PBR textures
 #     embedded) -> /Game/Env/PropsPH/SM_*. The game prefers these over /Game/Env/Props of the same name.
 # Run: UnrealEditor-Cmd HSII.uproject -run=pythonscript -script=import_polyhaven.py -- <Downloads-PolyHaven dir>
+# Set HSII_PH_ONLY=SM_A,SM_B to import only those meshes (surfaces are re-imported either way).
 import glob
 import os
 import shutil
@@ -66,8 +67,11 @@ unreal.log(f"HSII_PH textures {count} of {len(SURFACES) * 3}")
 
 # 2. Furniture.
 meshes = 0
+ONLY = set(filter(None, os.environ.get("HSII_PH_ONLY", "").split(",")))
 for path in sorted(glob.glob(os.path.join(GLB, "SM_*.glb"))):
     name = os.path.splitext(os.path.basename(path))[0]
+    if ONLY and name not in ONLY:
+        continue
     folder = f"{PROPS}/{name}_Parts"
     if lib.does_directory_exist(folder):
         lib.delete_directory(folder)

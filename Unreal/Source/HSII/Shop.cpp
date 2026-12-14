@@ -11,6 +11,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/DecalComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Canvas.h"
@@ -429,7 +430,7 @@ void AShopPawn::BeginPlay(){
   if(!Mesh){UE_LOG(LogTemp,Warning,TEXT("HSII: prop %s missing"),Name);return nullptr;}
   auto A=GetWorld()->SpawnActor<AActor>();
   auto M=NewObject<UStaticMeshComponent>(A);A->SetRootComponent(M);
-  M->SetStaticMesh(Mesh);
+  M->SetStaticMesh(Mesh);M->SetReceivesDecals(false);
   const auto& Slots=Mesh->GetStaticMaterials();
   for(int32 i=0;i<Slots.Num();++i){
    const FString Slot=Slots[i].MaterialSlotName.ToString();
@@ -585,6 +586,9 @@ void AShopPawn::BeginPlay(){
     if(auto* Trim=Prop(TEXT("SM_Skirting"),At,AlongX?90:0,{1,FMath::Max(LX,LY)/100,1},false))HouseActors.Add(Trim);
    }
   }
+  // Coved plaster cornice where every wall above ground meets its ceiling (full walls and the lintels over doorways).
+  if((H==320||H==105)&&Z>=0)
+   if(auto* Crown=Prop(TEXT("SM_Cornice"),V((X0+X1)/2,(Y0+Y1)/2,Z+H),LX>LY?90:0,{1,FMath::Max(LX,LY)/100,1},false))HouseActors.Add(Crown);
   HouseActors.Add(Box(V((X0+X1)/2,(Y0+Y1)/2,Z+H/2),{FMath::Max(LX,20.)/100,FMath::Max(LY,20.)/100,H/100},M));
  };
  // Walls along x (at local y) and along y (at local x) with 100 cm doorways, lintel above 215 cm.
@@ -671,6 +675,50 @@ void AShopPawn::BeginPlay(){
   HouseActors.Add(Box(R.Switch,EndWall?FVector(.028,.12,.17):FVector(.12,.028,.17),Ivory,nullptr,false));
   HouseActors.Add(Box(R.Switch,{.055,.055,.08},Coat,nullptr,false));
  }
+ // Grime (Unreal/import_grime.py): procedural decals projected a few centimetres deep onto the surface facing Normal.
+ // W and H are the decal's width and height on that surface; textures are authored upright on walls.
+ UMaterialInterface* GrimeMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Env/Decals/M_Grime.M_Grime"));
+ auto Grime=[&](const TCHAR* Tex,FVector At,FVector Normal,double W,double H,float Opacity,FLinearColor Tint=FLinearColor::White){
+  if(!GrimeMat)return;
+  UTexture* T=LoadObject<UTexture>(nullptr,*FString::Printf(TEXT("/Game/Env/Decals/%s.%s"),Tex,Tex));
+  if(!T)return;
+  auto Holder=GetWorld()->SpawnActor<AActor>();
+  auto D=NewObject<UDecalComponent>(Holder);Holder->SetRootComponent(D);
+  auto M=UMaterialInstanceDynamic::Create(GrimeMat,D);
+  M->SetTextureParameterValue(TEXT("Grime"),T);M->SetVectorParameterValue(TEXT("Tint"),Tint);
+  // The masks are painted faint so one texture serves light and heavy marks; the strength per kind is set here.
+  const float Strength=FCString::Strcmp(Tex,TEXT("T_GrimeSmudge"))==0?3.f:FCString::Strcmp(Tex,TEXT("T_GrimeStain"))==0?1.7f:1.6f;
+  M->SetScalarParameterValue(TEXT("Opacity"),Opacity*Strength);
+  D->SetDecalMaterial(M);D->DecalSize=FVector(6,W/2,H/2);D->SetFadeScreenSize(0.f);
+  D->SetWorldLocationAndRotation(At,(-Normal).Rotation());D->RegisterComponent();
+  HouseActors.Add(Holder);
+ };
+ // Years of hands around every light switch.
+ for(const auto& R:Rooms){
+  const double LY=R.Switch.Y-HouseY;
+  const bool EndWall=R.Switch.X==12||R.Switch.X==302;
+  const FVector N=EndWall?FVector(1,0,0):FVector(0,(FMath::Abs(LY)>100&&FMath::Abs(LY)<300)?FMath::Sign(LY):-FMath::Sign(LY),0);
+  Grime(TEXT("T_GrimeSmudge"),R.Switch-N*2,N,55,60,1.f);
+ }
+ // Damp: rings on the ceilings under the bathroom and in the box room and kitchen, runs from the cold corners.
+ const FVector Down(0,0,-1);
+ Grime(TEXT("T_GrimeStain"),V(-690,470,660),Down,150,150,.9f);
+ Grime(TEXT("T_GrimeStain"),V(-760,180,320),Down,110,110,.7f);
+ Grime(TEXT("T_GrimeStain"),V(720,-520,660),Down,130,130,.85f);
+ Grime(TEXT("T_GrimeStain"),V(110,520,660),Down,90,90,.6f);
+ Grime(TEXT("T_GrimeStreak"),V(-840,-545,270),{1,0,0},80,100,.8f);
+ Grime(TEXT("T_GrimeStreak"),V(840,-545,610),{-1,0,0},80,100,.8f);
+ Grime(TEXT("T_GrimeStreak"),V(-840,545,610),{1,0,0},90,110,.9f);
+ Grime(TEXT("T_GrimeStain"),V(-770,590,560),{0,-1,0},100,100,.6f);
+ // Scuffed skirting where people come and go: the hall by the front door and the foot of the stairs.
+ for(double Side:{-1.,1.})Grime(TEXT("T_GrimeDirt"),V(660,Side*90,30),{0,-Side,0},260,60,.7f);
+ Grime(TEXT("T_GrimeDirt"),V(-240,90,370),{0,-1,0},300,60,.55f);
+ // The basement: damp rising up every wall, and stains spreading from the joists.
+ for(double X:{-600.,-150.,350.,700.})for(double Side:{-1.,1.})
+  Grime(TEXT("T_GrimeDirt"),V(X+Side*40,Side*590,-260),{0,-Side,0},380,160,.85f,FLinearColor(.8f,.85f,.75f));
+ for(double Y:{-300.,250.})for(double Side:{-1.,1.})Grime(TEXT("T_GrimeDirt"),V(Side*840,Y,-260),{-Side,0,0},380,160,.85f,FLinearColor(.8f,.85f,.75f));
+ Grime(TEXT("T_GrimeStain"),V(-400,590,-130),{0,-1,0},160,160,.9f);Grime(TEXT("T_GrimeStain"),V(450,-590,-110),{0,1,0},140,140,.8f);
+ Grime(TEXT("T_GrimeStreak"),V(-840,-200,-80),{1,0,0},140,120,.9f);Grime(TEXT("T_GrimeStreak"),V(840,400,-80),{-1,0,0},140,120,.9f);
  // Doors: hinged leaves that open, close and slam. X-wall doors swing into the room (north +, south -).
  auto DoorX=[&](double X,double Y,double Z,double Side,bool Open){
   FHouseDoor D;D.Hinge=V(X-43,Y,Z);D.Closed=-90;D.Swing=90*Side;D.Open=D.Target=Open?1.f:0.f;
@@ -709,6 +757,11 @@ void AShopPawn::BeginPlay(){
  auto Window=[&](double X,double Y,double Z,float Yaw){
   const FVector In=FRotator(0,Yaw,0).Vector();
   if(AActor* A=Prop(TEXT("SM_Window"),V(X,Y,Z)+In*6,Yaw,{1,1.35f,.85f},true,{{TEXT("Glass"),NightPane}}))HouseActors.Add(A);
+  // Condensation has run from the sill for years.
+  Grime(TEXT("T_GrimeStreak"),V(X,Y,Z)+FVector(0,0,48),In,130,62,.75f);
+  // Heavy drapes on a pole, stopping just under the sill.
+  if(AActor* C=Put(TEXT("SM_Curtains"),V(X,Y,Z)+In*6,Yaw,FVector(1),false))
+   if(auto* CM=C->FindComponentByClass<UStaticMeshComponent>())CM->SetCastShadow(true); // folds shade the moonlight
   // Moonlight: a cold, dim spot just inside the glass, angled down into the room so the haze shows its beam.
   auto Holder=GetWorld()->SpawnActor<AActor>();
   auto Moon=NewObject<USpotLightComponent>(Holder);Holder->SetRootComponent(Moon);

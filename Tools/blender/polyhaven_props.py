@@ -7,7 +7,7 @@ uniformly), and exported as a GLB with its scanned PBR textures embedded. A prev
 
 Run headless:
   D:\\blender.exe --background --factory-startup --python Tools/blender/polyhaven_props.py -- <download dir> <out dir> [SM_A,SM_B]
-(the optional third argument rebuilds only the named props; SM_TableLamp is modelled here, not downloaded)
+(the optional third argument rebuilds only the named props; SM_TableLamp, SM_Curtains and SM_Cornice are modelled here)
 """
 import math
 import os
@@ -345,7 +345,153 @@ def table_lamp():
     print("HSII_PH SM_TableLamp procedural size_m=0.40x0.40x0.58")
 
 
+def export_parts(name, parts, size):
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in parts:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.join()
+    bpy.context.active_object.name = name
+    bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format="GLB", export_apply=True)
+    preview(os.path.join(OUT, name + ".png"), size)
+    print(f"HSII_PH {name} procedural size_m={size[0]:.2f}x{size[1]:.2f}x{size[2]:.2f}")
+
+
+def grid_mesh(name, nu, nv, point, mat, thickness=0.0):
+    """A (nu+1) x (nv+1) quad sheet; point(u, v) gives each vertex and its UV, u and v running 0..1."""
+    import bmesh
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    uvl = bm.loops.layers.uv.new()
+    verts, uvs = [], []
+    for j in range(nv + 1):
+        for i in range(nu + 1):
+            co, uv = point(i / nu, j / nv)
+            verts.append(bm.verts.new(co))
+            uvs.append(uv)
+    for j in range(nv):
+        for i in range(nu):
+            ids = (j * (nu + 1) + i, j * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i + 1, (j + 1) * (nu + 1) + i)
+            f = bm.faces.new([verts[k] for k in ids])
+            for loop, k in zip(f.loops, ids):
+                loop[uvl].uv = uvs[k]
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(o)
+    o.data.materials.append(mat)
+    bpy.ops.object.select_all(action="DESELECT")
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    if thickness:
+        o.modifiers.new("thick", "SOLIDIFY").thickness = thickness
+        bpy.ops.object.modifier_apply(modifier="thick")
+    bpy.ops.object.shade_smooth()
+    return o
+
+
+def curtains():
+    """Heavy pleated drapes either side of a window, on a dark wooden pole with turned finials.
+    Origin at the window prop's origin (the game's SM_Window, scaled to 1.62 m wide); front +X, into the room.
+    The drapes stop just under the sill so furniture below a window stays clear."""
+    clear()
+    # Plain deep-red velvet: a flat colour with the fabric's weave kept only in the normal and roughness maps.
+    velvet = textured("Curtain", "fabric_pattern_05")
+    vt = velvet.node_tree
+    for link in list(vt.links):
+        if link.to_node.name == "Principled BSDF" and link.to_socket.name == "Base Color":
+            vt.links.remove(link)
+    vb = vt.nodes["Principled BSDF"]
+    vb.inputs["Base Color"].default_value = (0.12, 0.012, 0.016, 1)
+    vb.inputs["Sheen Weight"].default_value = 0.25
+    vb.inputs["Sheen Tint"].default_value = (0.6, 0.25, 0.25, 1)
+    pole = bpy.data.materials.new("Pole")
+    pole.use_nodes = True
+    p = pole.node_tree.nodes["Principled BSDF"]
+    p.inputs["Base Color"].default_value = (0.08, 0.045, 0.025, 1)
+    p.inputs["Roughness"].default_value = 0.4
+    top, hem, width, centre = 2.0, 0.72, 0.46, 0.88
+    parts = []
+    for side in (-1, 1):
+        def point(u, v, side=side):
+            y = side * (centre - width / 2 + u * width)
+            z = hem + v * (top - hem)
+            # Pleats deepen and widen toward the hem; the drape swings out a little from the wall as it falls.
+            depth = 0.028 + 0.022 * (1 - v)
+            x = 0.12 + depth * math.sin(u * math.pi * 2 * 7) + 0.05 * (1 - v) ** 2 * (0.6 + 0.4 * u)
+            # A gentle gather toward the window side at the hem.
+            y -= side * 0.05 * (1 - v) ** 2 * u
+            return (x, y, z), (u * width / 0.5 * 1.6, z / 0.5)
+        parts.append(grid_mesh(f"drape{side}", 112, 40, point, velvet, 0.006))
+    bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.016, depth=2.3, location=(0.12, 0, top + 0.03),
+                                        rotation=(math.radians(90), 0, 0))
+    parts.append(bpy.context.active_object)
+    for y in (-1.17, 1.17):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, radius=0.035, location=(0.12, y, top + 0.03))
+        parts.append(bpy.context.active_object)
+    for y in (-0.98, 0.98):  # brackets back to the wall
+        bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=0.01, depth=0.14, location=(0.05, y, top + 0.03),
+                                            rotation=(0, math.radians(90), 0))
+        parts.append(bpy.context.active_object)
+    for o in parts[2:]:
+        o.data.materials.append(pole)
+        bpy.ops.object.select_all(action="DESELECT")
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.shade_smooth()
+    export_parts("SM_Curtains", parts, Vector((0.25, 2.4, top + 0.07)))
+
+
+def cornice():
+    """1 m of coved plaster cornice for the join of wall and ceiling. Centred on a 20 cm wall with a profile on both
+    faces (the game lays one along every wall segment, stretched along Y); origin at the ceiling, hanging down."""
+    import bmesh
+    clear()
+    half = 0.10
+    prof = [(half - 0.001, -0.125), (half + 0.012, -0.122), (half + 0.018, -0.112), (half + 0.018, -0.104), (half + 0.024, -0.1)]
+    cx, cz, r = half + 0.024 + 0.075, -0.1, 0.075  # concave cove, its centre out in the room
+    for k in range(1, 13):
+        a = math.radians(180 - k * 7.5)
+        prof.append((cx + r * math.cos(a), cz + r * math.sin(a)))
+    prof += [(cx + 0.012, -0.025), (cx + 0.012, -0.012), (cx + 0.02, -0.012), (cx + 0.02, 0.0)]
+    section = [(-x, z) for x, z in reversed(prof)] + prof
+    me = bpy.data.meshes.new("cornice")
+    bm = bmesh.new()
+    rings = []
+    for y in (-0.5, 0.5):
+        rings.append([bm.verts.new((x, y, z)) for x, z in section])
+    n = len(section)
+    for i in range(n - 1):
+        bm.faces.new([rings[0][i], rings[0][i + 1], rings[1][i + 1], rings[1][i]])
+    bm.faces.new([rings[0][n - 1], rings[0][0], rings[1][0], rings[1][n - 1]])  # the top, against the ceiling
+    bm.faces.new(rings[0][::-1])
+    bm.faces.new(rings[1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    o = bpy.data.objects.new("SM_Cornice", me)
+    bpy.context.scene.collection.objects.link(o)
+    paint = bpy.data.materials.new("Cornice")
+    paint.use_nodes = True
+    b = paint.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (0.78, 0.75, 0.69, 1)
+    b.inputs["Roughness"].default_value = 0.6
+    me.materials.append(paint)
+    bpy.ops.object.select_all(action="DESELECT")
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(island_margin=0.02)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    export_parts("SM_Cornice", [o], Vector((2 * (cx + 0.02), 1.0, 0.125)))
+
+
 ONLY = set(ARGS[2].split(",")) if len(ARGS) > 2 else None
+if ONLY is None or "SM_Curtains" in ONLY:
+    curtains()
+if ONLY is None or "SM_Cornice" in ONLY:
+    cornice()
 for name, (asset, limit, yaw) in PROPS.items():
     if ONLY is None or name in ONLY:
         build(name, asset, limit, yaw)

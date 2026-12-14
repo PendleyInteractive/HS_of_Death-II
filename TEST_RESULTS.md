@@ -293,3 +293,9 @@ Failures found and fixed on the way: a lamp-shade material collected by the garb
 Screenshots reviewed (HouseSurvey-20261214-000403): 830 living room (CRT on a carved console under three pictures, lit table lamp, rug, parquet), 834 study (scanned bookshelf filled with book sets, desk lamp pool), 842 child's room (lamp, toys, bookshelf).
 
 Not verified: audio by ear, DLSS/FSR image quality by eye, frame generation (blocked, KNOWN_ISSUES.md), real mouse hardware, full traversal.
+
+## 2026-12-14 (AA passes 2-3: curtains, cornice, grime)
+- House18 (curtains first version, cornice): TESTS 0, PACKAGE 0, PACKAGED 0 (HouseSurvey-20261214-070725, 84 shots, House.Route and Shop.Route Success).
+- House19 (plain velvet, grime decals): TESTS 0, PACKAGE 0, PACKAGED 0 (HouseSurvey-20261214-073404). Grime rendered too faint; velvet read salmon under the living-room lamp.
+- House20 (grime strength x1.6-3, darker velvet, less sheen): editor House.Route, Shop.Route, Checkpoint, Progression all Success; validation only the known VRM4U sample error; PACKAGE 0; PACKAGED 0 (HouseSurvey-20261214-074620, 84 shots, House.Route 129.3 s, Shop.Route 131.6 s). Reviewed shots 01164 (hall), 01170 (living room), 01180 (bathroom). Evidence/House18..20.
+- Not run this pass: sound-on run and profiles (performance not re-measured; ~40 decals and 6 curtain meshes added).
