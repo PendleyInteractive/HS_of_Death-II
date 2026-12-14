@@ -29,7 +29,7 @@
 - [x] Verify the active project and UE 5.9 installation copies on C:. Preserve D:.
 - [x] Rebuild HSIIEditor with local compiler processes. Export the radio with Blender and load it into Unreal with five slots.
 - [x] Both editor automation runs passed the new nightmare chapters and hunter crossing.
-- [ ] Check all 28 room captures and both packaged routes.
+- [x] Inspect all 28 room views and verify both packaged routes. See TEST_RESULTS.md.
 - [ ] Validate pathing around furniture and stairs through continuous movement. Check audio by listening. Build out mirror, television, falling picture and changing-door events.
 - [ ] Verify nine VRM 1.0 exports, skin and animation in editor. No model exports were present during migration. The updated importer prefers SSSProfile, falling back to glTF.
 - [ ] Profile the updated house, finish graphics and accessibility checks and validate Shipping before distribution.

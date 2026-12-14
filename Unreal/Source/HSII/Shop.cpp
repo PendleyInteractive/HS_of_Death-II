@@ -42,10 +42,10 @@ AShopPawn::AShopPawn(){
  Cam->PostProcessSettings.AutoExposureBias=-1.6f;
  Torch=CreateDefaultSubobject<USpotLightComponent>("Torch"); Torch->SetupAttachment(Cam);
  // A phone torch, held low and to the right.
- Torch->SetRelativeLocation(FVector(12,14,-16)); Torch->Intensity=4500; Torch->AttenuationRadius=1450;
- Torch->SetOuterConeAngle(26);
+ Torch->SetRelativeLocation(FVector(36,10,-8)); Torch->Intensity=4500; Torch->AttenuationRadius=1450;
+ Torch->SetRelativeRotation(FRotator(-7,-2,0)); Torch->SetInnerConeAngle(17); Torch->SetOuterConeAngle(38);
  // Shadows and a visible beam in the fog: the torch is the main light most of the time.
- Torch->SetCastShadows(true); Torch->SetVolumetricScatteringIntensity(2.5f);
+ Torch->SetCastShadows(true); Torch->SetVolumetricScatteringIntensity(1.25f);
  // Film look: grain, vignette, a little fringe and bloom. The house adds more as sanity drops.
  auto& PP=Cam->PostProcessSettings;
  PP.bOverride_FilmGrainIntensity=true; PP.FilmGrainIntensity=.22f;
@@ -162,7 +162,7 @@ void AShopPawn::BeginPlay(){
   auto A=Parent?Parent:GetWorld()->SpawnActor<AActor>();
   auto M=NewObject<UStaticMeshComponent>(A);
   if(Parent){M->SetupAttachment(A->GetRootComponent());Parts.Add(M);Rest.Add(Pos);} else A->SetRootComponent(M);
-  if(!Solid){M->SetCollisionEnabled(ECollisionEnabled::NoCollision);if(Parent)M->SetCastShadow(false);}
+  if(!Solid){M->SetCollisionEnabled(ECollisionEnabled::NoCollision);M->SetCastShadow(false);}
   M->SetStaticMesh(Shape?Shape:Cube);M->SetMaterial(0,Mat);
   M->SetRelativeLocation(Pos);M->SetRelativeScale3D(Size);M->RegisterComponent();
   return A;
@@ -255,7 +255,7 @@ void AShopPawn::BeginPlay(){
    M->SetRelativeScale3D(Size);M->RegisterComponent();
   };
   Hold({30,13,-15},{.012,.075,.15},Ink);
-  Hold({29.3,13,-15},{.004,.066,.13},Paint({.25,.35,.5},.2f,.6f));
+  Hold({29.3,13,-15},{.004,.066,.13},Paint({.055,.11,.14},.65f,.045f));
  }
  Box({100,460,48},{.42,.42,.96},Ink,Drum);
  Person(nullptr,{100,460,0},Wood);

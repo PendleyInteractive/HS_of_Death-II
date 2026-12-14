@@ -11,3 +11,10 @@
 - The prototype does not implement the complete opening film, later scenes, all settings persistence, full accessibility, first-class inventory UI, a full adaptive audio mix, final visual effects or a complete survival campaign. Escape during PIE can stop the session. The packaged launcher is preferable for controls.
 - Frame timing depends on background editor load. Initial PSO compilation can hitch. Long-term memory behavior and streaming remain unverified. The warm route is not a production benchmark.
 - Local audio and imagery are development sources. Review rights before any distribution. The Development build is for local testing only.
+
+## SSD build | 2026-12-13
+
+- Packaged rendering logged a virtual shadow map non-Nanite marking queue overflow. Profile the timed encounter before release. Room views show a bright landing door and sparse props.
+- Sound assets are loaded by name. The automated runs are muted. Listen manually before judging audio direction, volume and looping.
+- The Epic launcher may still select the D: installation. Use Open_Editor.bat from the active SSD directory. The copied installation was not registered globally.
+- GitHub connector has pull-only permissions and the SSH host alias github-games failed to resolve. Keep the migration commits local until authenticated write access is restored.

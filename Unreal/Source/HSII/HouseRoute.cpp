@@ -62,7 +62,7 @@ public:
    case 1: Check(P->Panel==2&&P->State->House,TEXT("House opening card"));Shot();Tap(EKeys::Enter);break;
    case 2:
     if(Capture&&FParse::Param(FCommandLine::Get(),TEXT("HSIIRooms"))&&Survey<=56){
-     static const FVector2D Positions[]={{730,0},{-735,175},{110,175},{310,180},{-480,-180},{-85,-185},{80,-140},
+     static const FVector2D Positions[]={{450,-35},{-735,175},{110,175},{310,180},{-480,-180},{-85,-185},{140,-155},
        {730,0},{-400,175},{95,180},{355,185},{-130,-180},{365,-360},{470,310}};
      const int32 Index=Survey/4;
      if(Survey==56){
@@ -73,6 +73,7 @@ public:
       FVector Focus=P->Rooms[Index].Box.GetCenter();
       Focus.Z=Index==13?-230:Index>=7?450:110;
       if(Index==0||Index==7)Focus.X=-600;
+      if(Index==6)Focus=FVector(650,HY-210,100);
       StandLook(Positions[Index].X,Positions[Index].Y,Focus);
       Next+=1.2f;
      }else{
@@ -105,10 +106,12 @@ public:
     P->HuntPath.Reset();
     Check(P->Panel==0,TEXT("Playing"));Check(P->Rooms.Num()==14&&P->HDoors.Num()==10&&P->Items.Num()==8&&P->Candles.Num()==3,TEXT("House built"));
     Check(P->RoomAt(P->GetActorLocation())==10,TEXT("Wakes in the bedroom"));
+    P->Torch->SetVisibility(false);
     P->DirectorOn=false;Mark=P->State->Sanity;Next+=2.f;break;
    case 3:
     Check(P->State->Sanity<Mark,TEXT("Sanity drains in the dark"));Shot();
-    Tap(EKeys::F);Next+=.4f;break;
+    // Tap releases on the next update (120 ms). A 520 ms hold exceeds the tap threshold.
+    Check(!P->Torch->IsVisible(),TEXT("Torch initially off for input test"));Tap(EKeys::F);break;
    case 4: Check(P->Torch->IsVisible(),TEXT("Torch on"));Mark=P->State->Battery;Next+=2.f;break;
    case 5:
     Check(P->State->Battery<Mark,TEXT("Battery drains with the torch on"));

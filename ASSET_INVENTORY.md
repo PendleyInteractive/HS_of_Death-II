@@ -278,3 +278,7 @@ hs_shots\shot051.png
 
 ## Verified Unreal imports
 The Python import commandlet loaded 187 assets and wrote the same number of .uasset files in Unreal/Content/Archive. The vroid_export subtree holds 82 character textures. The game subtree holds 16 images, 48 GUI textures and 41 audio assets. The 51 hs_shots reference images remain in LocalSources. The nine editable characters remain .vroid sources. None has a verified VRM conversion. Do not interpret texture imports as skeletal meshes.
+
+## Kitchen radio
+
+Tools/blender/valve_radio.py generated SM_ValveRadio.fbx with Blender 5.3.1. Unreal/import_radio.py loaded it as /Game/Env/Props/SM_ValveRadio with five materials. The FBX remains in Unreal/Saved/Radio. No Fab purchases or imports were made for this build.

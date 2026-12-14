@@ -28,3 +28,5 @@ Native 4K now holds p99 under 16.67 ms. Two changes since the earlier table: the
 ## SSD and House update | 2026-12-13
 
 Earlier frame measurements describe the previous shop only. The C: engine and project copy passed verification. No post-migration frame-rate or load-time results are available yet. Disk performance counters during concurrent work cannot establish a game frame rate.
+
+The new full-room packaged run logged a virtual shadow map non-Nanite marking queue overflow. Disabling decorative box shadows alone did not resolve it. No fresh FPS claim is supported by these tests.

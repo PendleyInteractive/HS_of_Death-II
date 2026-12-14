@@ -209,7 +209,7 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  // The phone torch runs on battery. It stutters when nearly flat.
  if(Torch->IsVisible()&&TorchBurst<=0){
   State->Battery=ShopRules::Battery(State->Battery,true,Dt);
-  Torch->SetIntensity(State->Battery<15&&!Steady&&FMath::Sin(GetWorld()->GetTimeSeconds()*23)>.6f?900.f:4500.f);
+  Torch->SetIntensity(State->Battery<15&&!Steady&&FMath::Sin(GetWorld()->GetTimeSeconds()*23)>.6f?1300.f:7800.f);
   if(State->Battery<=0){Torch->SetVisibility(false);Message=TEXT("The phone dies in your hand.");Notice=2.5f;}
  }
  if(Torch->IsVisible()&&State->Battery<=0)Torch->SetVisibility(false);
@@ -219,7 +219,7 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  State->Sanity=ShopRules::SanityStep(State->Sanity,Bright,Torch->IsVisible()||Hidden,Dt);
  const float Fear=1.f-State->Sanity/100.f, Calm=Steady?.4f:1.f;
  auto& PP=View->PostProcessSettings;
- PP.AutoExposureBias=Torch->IsVisible()?-1.15f:-1.6f;
+ PP.AutoExposureBias=Torch->IsVisible()?-.7f:-1.6f;
  PP.VignetteIntensity=.48f+Fear*.48f*Calm;
  PP.FilmGrainIntensity=.22f+Fear*.6f*Calm;
  PP.SceneFringeIntensity=.35f+(Fear>.55f?(Fear-.55f)*9.f*Calm:0.f);
