@@ -10,3 +10,10 @@ __pycache__/
 
 # Converted story text from LocalSources (unpublished). Never commit.
 /Unreal/Content/Story/story.json
+
+# Store-bought models (RenderHub Extended Use, Fab Standard License): their licences forbid
+# sharing the files, and this repository is public. Credited in CREDITS.md; kept on this PC only.
+# (The zombie in Env/Creatures/Zombie is CC BY 4.0, which allows sharing with credit, so it is committed.)
+/Unreal/Content/Env/Props/RH/
+/Unreal/Content/Env/Props/RH_*.uasset
+/Unreal/Content/Env/Creatures/Dog/

@@ -59,7 +59,7 @@ public:
    case 1: Check(P->Panel==2,TEXT("Opening")); Tap(EKeys::Gamepad_FaceButton_Bottom);break;
    case 2: Check(P->Panel==0,TEXT("Exploration"));StartX=P->GetActorLocation().X;Tap(EKeys::W);Next+=0.5f;break;
    case 3: if(Capture)PC->ConsoleCommand(TEXT("Shot"));Check(P->GetActorLocation().X>StartX+20,TEXT("Forward movement"));Tap(EKeys::F);break;
-   case 4: Check(!P->Torch->IsVisible(),TEXT("Torch off"));Tap(EKeys::F);Step=50;return false;
+   case 4: Check(!P->Torch->IsVisible(),TEXT("Flashlight off"));Tap(EKeys::F);Step=50;return false;
    // Prelude: the flat, the street, the school library, then into the shop.
    case 50: Check(P->Torch->IsVisible()&&AShopPawn::AreaOf(P->GetActorLocation())==0&&!P->State->Phone,TEXT("Home start"));At(60,5880);Tap(EKeys::E);break;
    case 51: Check(P->State->Phone&&P->Seen(TEXT("hs2_frame")),TEXT("Phone answered, call scene played"));At(400,6000);PC->SetControlRotation(FRotator::ZeroRotator);Tap(EKeys::F);Step=96;return false;
@@ -87,7 +87,7 @@ public:
    case 85: Base=P->ScareCount;At(2000,-6000);PC->SetControlRotation(FRotator::ZeroRotator);Next+=1.65f;Step=86;return false;
    case 86: Check(P->ScareCount>Base&&P->StreetScareDone,TEXT("Street lamps out, then the scare"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=1.0f;Step=79;return false;
    case 79: At(3950,-6000);Tap(EKeys::E);Step=57;return false;
-   case 57: Check(AShopPawn::AreaOf(P->GetActorLocation())==1,TEXT("Shop locked before photograph"));At(1390,-5760);Tap(EKeys::E);break;
+   case 57: Check(AShopPawn::AreaOf(P->GetActorLocation())==1,TEXT("Store locked before photograph"));At(1390,-5760);Tap(EKeys::E);break;
    case 58: Check(AShopPawn::AreaOf(P->GetActorLocation())==2,TEXT("School library"));Next+=3.8f;Step=80;return false;
    case 80: if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=81;return false;
    case 81: At(-560,12200);Tap(EKeys::E);Step=59;return false;
@@ -102,10 +102,10 @@ public:
    case 91: Check(P->BreathHeld>.5f&&!P->Gasping,TEXT("Holding breath"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));Next+=0.3f;Step=92;return false;
    case 92: Tap(EKeys::E);Step=93;return false;
    case 93: Check(!P->Hidden,TEXT("Out of hiding"));PC->SetControlRotation(FRotator::ZeroRotator);P->Hunter->SetActorLocation(P->GetActorLocation()+FVector(500,0,-100));Hold(EKeys::F,1.0);Step=94;return false;
-   case 94: Check(P->StunClock>=0,TEXT("Torch overload stuns it"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));P->HuntClock=0.05f;Next+=0.3f;Step=95;return false;
+   case 94: Check(P->StunClock>=0,TEXT("Flashlight overload stuns it"));if(Capture)PC->ConsoleCommand(TEXT("Shot"));P->HuntClock=0.05f;Next+=0.3f;Step=95;return false;
    case 95: Check(!P->Hunt,TEXT("The lights return"));At(-600,12000);Tap(EKeys::E);Step=62;return false;
    case 62: Check(AShopPawn::AreaOf(P->GetActorLocation())==1,TEXT("Back on the street"));At(3950,-6000);Tap(EKeys::E);break;
-   case 63: Check(AShopPawn::AreaOf(P->GetActorLocation())==3&&P->Seen(TEXT("s_corner_shop")),TEXT("Into the corner shop, shop scene played"));Step=5;return false;
+   case 63: Check(AShopPawn::AreaOf(P->GetActorLocation())==3&&P->Seen(TEXT("s_corner_shop")),TEXT("Into the corner store, store scene played"));Step=5;return false;
    case 5: {FHitResult Hit;World->LineTraceSingleByChannel(Hit,FVector(260,0,100),FVector(530,0,100),ECC_Visibility);Check(Hit.GetActor()==P->Door,TEXT("Locked door collision"));} At(100,-320);Tap(EKeys::E);break;
    case 6: Check(P->State->Stage==1,TEXT("Evidence"));Tap(EKeys::I);Step=31;return false;
    case 31: Check(P->Panel==7,TEXT("Evidence viewed"));Tap(EKeys::I);break;

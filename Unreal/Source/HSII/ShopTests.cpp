@@ -23,7 +23,7 @@ bool FShopSaveTest::RunTest(const FString&){
   TArray<uint8> Buffer;
   if(!TestTrue(TEXT("Serialize checkpoint"),UGameplayStatics::SaveGameToMemory(Original,Buffer)))return false;
   auto Restored=Cast<UShopSave>(UGameplayStatics::LoadGameFromMemory(Buffer));
-  if(!TestNotNull(TEXT("Restore shop state"),Restored))return false;
+  if(!TestNotNull(TEXT("Restore store state"),Restored))return false;
   TestEqual(TEXT("Evidence stage"),Restored->Stage,4);
   TestEqual(TEXT("Keeper trust"),Restored->Trust,Relationship);
   TestEqual(TEXT("Chime continuation"),ShopRules::Chime(Restored->Chimes,6),3);

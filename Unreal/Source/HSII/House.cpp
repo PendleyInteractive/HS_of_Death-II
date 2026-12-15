@@ -3,6 +3,7 @@
 // player's sanity and where they are; below 20 sanity the thing in the house hunts. Saves only at candles.
 #include "Shop.h"
 #include "ShopRules.h"
+#include "Sound/SoundBase.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -27,6 +28,7 @@ bool AShopPawn::Lit(const FVector& P) const{
 }
 
 void AShopPawn::StartHouse(){
+ State->Chapter=1;State->MemoryStep=0;
  State->House=true;State->Sanity=100;State->Battery=100;State->Pills=0;State->Power=true;
  State->Answered=State->FuseReset=State->Ended=false;State->Taken.Reset();State->LightsOn=0;State->DeadBulbs=0;
  // 4:06. You wake in the bedroom upstairs. The phone is ringing in the hall below.
@@ -39,6 +41,7 @@ void AShopPawn::StartHouse(){
 
 void AShopPawn::ApplyHouse(){
  // Bring the world in line with the save: lights, items, no hunt in progress, the player out of hiding.
+ LockDigits=LockCount=Wheel=0;
  if(Haunting)EndHaunt(false);
  if(HideIndex>=0)Hide(-1);
  for(int32 i=0;i<Rooms.Num();++i)if(Rooms[i].Lamp)Rooms[i].Lamp->SetVisibility(RoomLit(i));
@@ -50,6 +53,8 @@ void AShopPawn::ApplyHouse(){
 }
 
 FString AShopPawn::Journal() const{
+ if(State->Chapter==2)return TEXT("II   /   THE TABLES\nCount cups in the kitchen, books and loose sheets on the dining table.\nEnter those counts in order at the front door. Find the school on the street.");
+ if(State->Chapter==3)return TEXT("III   /   THE ECHO\nRead the photograph at the back of the library.\nReverse the order of the three sounds. Repeat them in the store.");
  FString T=TEXT("JOURNAL");
  if(!State->Answered)T+=TEXT("\n-  4:06. The phone is ringing downstairs. Nobody else is home.");
  else if(!State->FuseReset)T+=TEXT("\n-  The power went the moment I put the phone down. The fuse box is in the basement.");
@@ -61,7 +66,7 @@ FString AShopPawn::Journal() const{
   }
  }
  T+=FString::Printf(TEXT("\n\nPills  %d        Phone  %d%%"),State->Pills,FMath::RoundToInt(State->Battery));
- T+=TEXT("\nQ / LB   take pills        F / Y   torch (hold: overload)        E / A   use");
+ T+=TEXT("\nQ / LB   take pills        F / Y   flashlight (hold: overload)        E / A   use");
  T+=TEXT("\nCandles are the only safe places. Rest by one to save.");
  return T;
 }
@@ -125,12 +130,51 @@ void AShopPawn::DirectorEvent(int32 Kind){
     Peeker->SetActorLocationAndRotation(At,(Me-At).GetSafeNormal2D().Rotation());Peeker->SetActorHiddenInGame(false);PeekClock=3.f;
    }else{Cue(TEXT("breathing"),Me+Back*90);Hurt(4);}
    break;}
+  case 9:
+   Cue(TEXT("static_burst"),FVector(-575,HouseY+545,110),1.25f);
+   Caption=TEXT("[A radio crackles in the kitchen]");Rooms[1].Flicker=2;Hurt(3);break;
+  case 10:
+   Cue(TEXT("chair_squeaky"),Me+Back*125+FVector(0,0,130),.7f);
+   Cue(TEXT("footsteps_slow"),Me+Back*125+FVector(0,0,60),.45f);
+   Caption=TEXT("[Something scrabbles inside the wall]");Hurt(4);break;
   case 8: // It is in your face.
    LungeCooldown=90;Scare();Hurt(15);break;
  }
 }
 
+// Each branch runs from a room through its threshold to the centre of its hall.
+// Join the two branches on the same floor, or via the common stair junction.
+void AShopPawn::PlanHunt(int32 From,int32 To){
+ HuntPath.Reset();HuntDestination=To;
+ if(From==To||!Rooms.IsValidIndex(From)||!Rooms.IsValidIndex(To))return;
+ auto Floor=[](int32 R){return R==13?-1:R>=7?1:0;};
+ auto Branch=[&](int32 R,bool CrossFloor){
+  TArray<FVector> Points;
+  auto Add=[&](double X,double Y,double Z){Points.Add(FVector(X,HouseY+Y,Z));};
+  const int32 F=Floor(R);
+  const int32 Door=R>=1&&R<=5?R-1:R>=8&&R<=11?R-3:-1;
+  if(HDoors.IsValidIndex(Door)){
+   const auto& H=HDoors[Door].Hinge;
+   const double X=H.X+43;
+   Add(X,H.Y>HouseY?180:-180,H.Z);Add(X,0,H.Z);
+  }
+  if(R==12){Add(380,-450,340);Add(150,-450,340);}
+  if(R==12||R==7)Add(150,0,340);
+  if(R==6)Add(150,-130,0);
+  if(CrossFloor){
+   if(F==1){Add(150,-210,340);Add(290,-210,340);Add(800,-210,0);Add(800,0,0);}
+   if(F==-1){Add(690,-500,-340);Add(610,-500,-340);Add(100,-500,0);Add(60,-500,0);Add(60,0,0);}
+   if(F==0&&R==6)Add(150,0,0);
+  }else if(R==6)Add(150,0,0);
+  return Points;
+ };
+ const bool Cross=Floor(From)!=Floor(To);
+ HuntPath=Branch(From,Cross);
+ const auto In=Branch(To,Cross);
+ for(int32 i=In.Num()-1;i>=0;--i)HuntPath.Add(In[i]);
+}
 void AShopPawn::StartHaunt(){
+ HuntDestination=-1;HuntPath.Reset();HuntStep=0;
  Haunting=true;HauntClock=0;Chasing=false;HeardClock=0;StunClock=-1;
  for(auto& R:Rooms)if(R.Lamp)R.Lamp->SetVisibility(false);
  Cue(TEXT("whisper_found"),GetActorLocation()-GetActorForwardVector()*100);
@@ -174,7 +218,8 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  State->Sanity=ShopRules::SanityStep(State->Sanity,Bright,Torch->IsVisible()||Hidden,Dt);
  const float Fear=1.f-State->Sanity/100.f, Calm=Steady?.4f:1.f;
  auto& PP=View->PostProcessSettings;
- PP.VignetteIntensity=.55f+Fear*1.2f*Calm;
+ PP.AutoExposureBias=Torch->IsVisible()?-1.15f:-1.6f;
+ PP.VignetteIntensity=.48f+Fear*.48f*Calm;
  PP.FilmGrainIntensity=.22f+Fear*.6f*Calm;
  PP.SceneFringeIntensity=.35f+(Fear>.55f?(Fear-.55f)*9.f*Calm:0.f);
  PP.bOverride_ColorSaturation=true;
@@ -192,6 +237,11 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
   if(R.Lamp&&R.Lamp->IsVisible()!=On)R.Lamp->SetVisibility(On);
  }
 
+ if(State->Chapter>1){
+  for(int32 i=0;i<2&&HDoors.IsValidIndex(i);++i)HDoors[i].Target=1;
+  TickMemory(C,Use);return;
+ }
+
  // The landline rings until it is answered.
  if(!State->Answered){RingClock-=Dt;if(RingClock<=0){Cue(TEXT("cellphone_ring"),PhoneAt+FVector(0,0,90));RingClock=4.f;}}
  if(FuseClock>0){FuseClock-=Dt;if(FuseClock<=0){DirectorEvent(6);Message=TEXT("Everything goes dark. The fuse box is in the basement.");Notice=5;}}
@@ -207,10 +257,10 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  bool Done=false;
  auto Offer=[&](const FString& Text)->bool{if(Done)return false;HousePrompt=Text;Done=true;return Use;};
  if(Hidden){
-  if(Offer(TEXT("E  leave the wardrobe        hold RMB  hold your breath")))Hide(-1);
+  if(Offer(TEXT("E  leave the closet        hold RMB  hold your breath")))Hide(-1);
  }else{
   for(int32 i=0;i<HideSpots.Num()&&!Done;++i)
-   if(Near(HideSpots[i].Enter,85)&&Facing(HideSpots[i].Inside+FVector(0,0,40))>.5f&&Offer(TEXT("E  hide in the wardrobe"))){Hide(i);return;}
+   if(Near(HideSpots[i].Enter,85)&&Facing(HideSpots[i].Inside+FVector(0,0,40))>.5f&&Offer(TEXT("E  hide in the closet"))){Hide(i);return;}
   for(auto& I:Items){
    if(Done||State->Taken.Contains(I.Id)||!Near(I.Pos,120)||Facing(I.Pos)<.6f)continue;
    if(Offer(TEXT("E  take the ")+I.Name)){
@@ -284,10 +334,11 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
   DirectorClock-=Dt;
   if(State->FuseReset&&ShopRules::HuntStarts(State->Sanity,SinceHunt)){StartHaunt();}
   else if(DirectorClock<=0){
-   static const TArray<int32> Pool[]={{0,1,3,0,1},{0,1,2,3,4,2},{2,3,4,5,6,7,7},{4,5,7,8,2,7}};
+   static const TArray<int32> Pool[]={{0,1,3,9,1},{0,1,2,3,4,9,10},{2,3,4,5,6,7,10},{4,5,7,8,2,10}};
    int32 Kind=Pool[Tier][Dice.RandRange(0,Pool[Tier].Num()-1)];
    if(Kind==8&&LungeCooldown>0)Kind=7;
    if(Kind==6&&!State->FuseReset)Kind=3;
+   if(Kind==LastEvent)Kind=LastEvent==10?1:10;
    DirectorEvent(Kind);
    DirectorClock=ShopRules::DirectorGap(Tier)*Dice.FRandRange(.7f,1.3f);
   }
@@ -300,11 +351,11 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  if(Holding&&ShopRules::BreathLeft(BreathHeld)<=0){Gasping=true;Burst=800.f;Cue(TEXT("breathing"),Me,1.3f);Message=TEXT("You gasp for air.");Notice=2;}
  if(Gasping&&BreathHeld<1.f)Gasping=false;
 
- // The hunt. Three seconds of dark, then it comes for you. It drifts through walls; it cannot see through them.
+ // The hunt. Three seconds of dark, then it comes for you. Follow the hall and open doors before passing through.
  if(Haunting&&Ghost){
   HauntClock+=Dt;
   if(HauntClock<3.f){
-   if(HauntClock+Dt>=3.f){
+   if(Ghost->IsHidden()){
     FVector Spawn=Me;double Far=0;
     for(const auto& R:Rooms){
      const FVector P=R.Box.GetCenter();
@@ -312,7 +363,7 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
      const double D=FVector::Dist2D(P,Me);
      if(D>Far&&D<1300){Far=D;Spawn=P;}
     }
-    Spawn.Z=Me.Z-92;if(Far<300)Spawn=Me-GetActorForwardVector()*700-FVector(0,0,92);
+    Spawn.Z=Me.Z-92;if(Far<300)Spawn=FVector(Me.X>0?-640:640,HouseY+280,-340);
     Ghost->SetActorLocation(Spawn);Ghost->SetActorHiddenInGame(false);
    }
   }else{
@@ -329,14 +380,45 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
    }
    if(Sees){Chasing=true;LastHeard=Feet;HeardClock=2.f;}else if(HeardClock<=0)Chasing=false;
    const bool Alert=Chasing||HeardClock>0;
-   FVector Goal=Alert?LastHeard:Feet+FVector(FMath::Sin(HauntClock*.7f)*400,FMath::Cos(HauntClock*.5f)*400,0);
+   const int32 Here=RoomAt(GP+FVector(0,0,92));
+   const int32 Target=RoomAt((Alert?LastHeard:Feet)+FVector(0,0,92));
+   // Finish the current passage before retargeting, even when the player changes floors.
+   if(HuntPath.IsEmpty()&&Rooms.IsValidIndex(Target)&&Here!=Target)PlanHunt(Here,Target);
+   while(!HuntPath.IsEmpty()&&FVector::Dist(GP,HuntPath[0])<3)HuntPath.RemoveAt(0);
+   const bool Routed=!HuntPath.IsEmpty();
+   FVector Goal=Routed?HuntPath[0]:(Alert?LastHeard:Feet);
+   if(!Routed&&!Alert&&Rooms.IsValidIndex(Target)){
+    const FBox& B=Rooms[Target].Box;
+    Goal.X=FMath::Clamp(Feet.X+FMath::Sin(HauntClock*.7f)*250,B.Min.X+45,B.Max.X-45);
+    Goal.Y=FMath::Clamp(Feet.Y+FMath::Cos(HauntClock*.5f)*250,B.Min.Y+45,B.Max.Y-45);
+   }
+   bool Waiting=false;
    if(StunClock<0){
+    for(auto& Leaf:HDoors){
+     const FVector Mid=Leaf.Hinge+(Leaf.Closed==0?FVector(0,43,0):FVector(43,0,0));
+     if(FVector::Dist(GP,Mid)>105||FVector::Dist(Goal,Mid)>FVector::Dist(GP,Goal)+20)continue;
+     if(Leaf.Target<.5f){
+      Leaf.Target=1;Leaf.Speed=6;Cue(TEXT("door_open_creaky"),Mid+FVector(0,0,110));
+     }
+     Waiting|=Leaf.Open<.85f&&FVector::Dist(GP,Mid)<65;
+    }
     const FVector Dir=(Goal-GP).GetSafeNormal();
-    Ghost->SetActorLocationAndRotation(GP+Dir*ShopRules::GhostSpeed(Alert)*Dt,FRotator(0,Dir.Rotation().Yaw,0));
+    const double Move=FMath::Min<double>(FVector::Dist(Goal,GP),ShopRules::GhostSpeed(Alert)*Dt);
+    if(!Waiting&&Move>0){
+     Ghost->SetActorLocationAndRotation(GP+Dir*Move,FRotator(0,Dir.Rotation().Yaw,0));
+     HuntStep-=Dt;
+     if(HuntStep<=0){Cue(TEXT("footsteps_slow"),GP,.7f);HuntStep=Alert?1.05f:1.9f;}
+    }
+   }
+   double Remaining=FVector::Dist(GP,Goal);
+   for(int32 i=1;i<HuntPath.Num();++i)Remaining+=FVector::Dist(HuntPath[i-1],HuntPath[i]);
+   if(Routed)Remaining+=FVector::Dist(HuntPath.Last(),Feet);
+   if(Alert&&Remaining<=2*ShopRules::GhostSpeed(true)&&!Hidden){
+    Message=TEXT("Footsteps closing in!");Notice=.25f;
    }
    StalkerCue-=Dt;
    if(Gap<600&&StalkerCue<=0){Cue(Alert?TEXT("heartbeat_fast"):TEXT("breathing"),GP+FVector(0,0,150));StalkerCue=1.3f;}
-   if(StunClock<0&&ShopRules::Caught(Gap)&&(!Hidden||Alert)){
+   if(StunClock<0&&ShopRules::Caught(Gap)&&(Sees||(Hidden&&Alert&&Here==RoomAt(Me)))){
     if(Hidden)Hide(-1);
     EndHaunt(false);Die(TEXT("It found you."));return;
    }
@@ -344,4 +426,92 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
   }
  }
  if(!Done&&Haunting)HousePrompt=Hidden?TEXT("hold RMB  hold your breath"):TEXT("Hide.");
+}
+
+// Optional nightmare chapters. Only scene identifiers enter source control.
+void AShopPawn::TickMemory(APlayerController* C,bool Use){
+ const FVector Me=GetActorLocation();
+ const int32 Zone=AreaOf(Me);
+ auto Near=[&](double X,double Y){return FVector::Dist2D(Me,FVector(X,Y,0))<185;};
+ auto Travel=[&](FVector At,float Yaw){
+  GetCharacterMovement()->StopMovementImmediately();
+  SetActorLocation(At,false,nullptr,ETeleportType::TeleportPhysics);
+  C->SetControlRotation(FRotator(0,Yaw,0));Cue(TEXT("door_open_creaky"),At);
+  LockDigits=LockCount=Wheel=0;
+ };
+ auto Hit=[C](FKey K){return C->WasInputKeyJustPressed(K);};
+ auto EnterCode=[&](int32 Code,const TCHAR* Clue){
+  if(Hit(EKeys::Up)||Hit(EKeys::Gamepad_DPad_Up))Wheel=(Wheel+1)%10;
+  if(Hit(EKeys::Down)||Hit(EKeys::Gamepad_DPad_Down))Wheel=(Wheel+9)%10;
+  HousePrompt=FString::Printf(TEXT("%s\n%s [%d]    Up / Down   E / A  confirm"),Clue,
+   LockCount?*FString::FromInt(LockDigits):TEXT(""),Wheel);
+  if(!Use)return false;
+  LockDigits=LockDigits*10+Wheel;Wheel=0;
+  Cue(TEXT("clock_tick_tock_01"),Me);
+  if(++LockCount<3)return false;
+  const bool Correct=LockDigits==Code;
+  LockDigits=LockCount=0;
+  if(!Correct){Message=TEXT("The lock snaps back.");Notice=2;Cue(TEXT("door_close"),Me);}
+  return Correct;
+ };
+ if(Zone==4){
+  HousePrompt=TEXT("Count cups, books and loose sheets. Take the numbers to the front door.");
+  if(Near(-575,HouseY+320))HousePrompt=TEXT("Two cups. The dining room is next door.");
+  if(Near(-50,HouseY+350))HousePrompt=TEXT("Four books, three loose sheets. The cups come first.");
+  if(Near(820,HouseY)&&FMath::Abs(Me.Z-92)<100&&EnterCode(243,TEXT("CUPS   /   BOOKS   /   SHEETS"))){
+   Travel({-330,-6000,100},0);Scare();
+  }
+ }else if(Zone==1){
+  HousePrompt=State->Chapter==2?TEXT("Find the school on the left."):TEXT("Walk to the last door on the street.");
+  if(State->Chapter==2&&Near(1390,-5700)){
+   HousePrompt=TEXT("E / A   Cross into chapter three");
+   if(Use){State->Chapter=3;Travel({-450,12000,100},0);PlayScene(TEXT("s_sandra"));}
+  }else if(State->Chapter==3&&Near(4000,-6000)){
+   HousePrompt=TEXT("E / A   Enter the store");
+   if(Use){Travel({0,0,100},90);PlayScene(TEXT("s_corner_shop"));}
+  }
+ }else if(Zone==2){
+  HousePrompt=TEXT("Find the photograph by the library entrance.");
+  if(Near(-560,12260)&&!State->MemoryStep){
+   HousePrompt=TEXT("E / A   Turn over the photograph");
+   if(Use){State->MemoryStep=1;Cue(TEXT("knock_three"),Me);PlayScene(TEXT("s_rings"));}
+  }else if(State->MemoryStep){
+   HousePrompt=TEXT("Three knocks. One voice. Four rings. The store remembers backwards.");
+   if(Near(-660,12000)){
+    HousePrompt+=TEXT("\nE / A   Return to the street");
+    if(Use)Travel({1390,-5950,100},0);
+   }
+  }
+ }else if(Zone==3){
+  HousePrompt=TEXT("Find the keeper. Remember the photograph in reverse.");
+  if(Near(100,460)&&EnterCode(413,TEXT("Reverse the photograph's sequence"))){
+   Cue(TEXT("clock_chime"),Me);Panel=6;
+  }
+ }
+}
+
+void AShopPawn::MixHouse(){
+ if(!State->House||Panel!=0||Volume<=0){
+  if(FloorTone&&FloorTone->IsPlaying())FloorTone->Stop();
+  if(Dread&&Dread->IsPlaying())Dread->Stop();
+  return;
+ }
+ const double Height=GetActorLocation().Z;
+ const int32 Index=Height<0?0:Height>330?2:1;
+ const TCHAR* Beds[]={TEXT("jorisvermeer_intense_horror_game_ambience_418842"),
+  TEXT("thellywellyn_horror_ambience_7_312752"),TEXT("universfield_horror_background_atmosphere_022_440853")};
+ auto Layer=[&](TObjectPtr<UAudioComponent>& Channel,const TCHAR* Key,float Gain,bool Changed){
+  if(!Channel){
+   Channel=NewObject<UAudioComponent>(this);Channel->bAutoActivate=false;
+   Channel->bAllowSpatialization=false;Channel->RegisterComponent();Changed=true;
+  }
+  if(Changed){
+   Channel->Stop();
+   Channel->SetSound(MusicTrack(Key));
+  }
+  Channel->SetVolumeMultiplier(Volume*Gain);
+  if(!Channel->IsPlaying()&&GetWorld()->GetAudioDeviceRaw())Channel->Play();
+ };
+ Layer(FloorTone,Beds[Index],.12f,Index!=ToneIndex);ToneIndex=Index;
+ Layer(Dread,TEXT("drone_dread"),.015f+.24f*(1-State->Sanity*.01f),false);
 }

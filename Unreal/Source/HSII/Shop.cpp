@@ -6,9 +6,16 @@
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "Misc/PackageName.h"
+#include "AssetRegistry/IAssetRegistry.h"
+#include "AssetRegistry/AssetData.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/CollisionProfile.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Animation/AnimSequence.h"
+#include "Engine/SkeletalMesh.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/PointLightComponent.h"
@@ -29,6 +36,9 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Components/ExponentialHeightFogComponent.h"
+
+// The zombie mesh faces its own +Y after the glTF import; the game's figures face +X.
+static constexpr float ZombieYaw=-90.f;
 IMPLEMENT_PRIMARY_GAME_MODULE(FDefaultGameModuleImpl,HSII,"HSII");
 AShopMode::AShopMode(){ DefaultPawnClass=AShopPawn::StaticClass(); HUDClass=AShopHUD::StaticClass(); }
 AShopPawn::AShopPawn(){
@@ -62,7 +72,7 @@ void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
  else if(Name==TEXT("clock_chime"))Caption=TEXT("[Chime]");
  else if(Name==TEXT("cellphone_ring"))Caption=TEXT("[Phone ringing]");
  else if(Name==TEXT("static_burst"))Caption=TEXT("[Television static]");
- else if(Name==TEXT("door_close"))Caption=TEXT("[A door slams somewhere in the flat]");
+ else if(Name==TEXT("door_close"))Caption=TEXT("[A door slams somewhere in the apartment]");
  else if(Name==TEXT("chair_squeaky"))Caption=TEXT("[A chair scrapes]");
  else if(Name==TEXT("breathing"))Caption=TEXT("[Breathing, not yours]");
  else if(Name==TEXT("stinger_slam"))Caption=TEXT("[Bang]");
@@ -110,6 +120,19 @@ void AShopPawn::BeginPlay(){
   if(FPackageName::DoesPackageExist(Path)){
    if(auto Sound=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Key))) Sounds.Add(FName(Key),Sound);
   }
+ }
+ // Load all the remaining sound effects and every music track now. Loading them the first time they play
+ // stalled the game thread for 70-235 ms (floor changes, story scenes).
+ {
+  TArray<FAssetData> Found;
+  IAssetRegistry::GetChecked().GetAssetsByPath(TEXT("/Game/Archive/game/audio"),Found,true);
+  for(const FAssetData& A:Found){
+   const bool IsMusic=A.PackagePath.ToString().EndsWith(TEXT("/music"));
+   TMap<FName,TObjectPtr<USoundBase>>& Into=IsMusic?MusicTracks:Sounds;
+   if(Into.Contains(A.AssetName))continue;
+   if(auto S=Cast<USoundBase>(A.GetAsset()))Into.Add(A.AssetName,S);
+  }
+  UE_LOG(LogTemp,Log,TEXT("HSII: preloaded %d sounds, %d music tracks"),Sounds.Num(),MusicTracks.Num());
  }
  LoadSettings();
  Footsteps=NewObject<UAudioComponent>(this);
@@ -187,6 +210,28 @@ void AShopPawn::BeginPlay(){
  };
  Box({400,0,-10},{20,14,.2},Floor);
  Box({400,0,410},{20,14,.2},Steel);
+ // Machine-room risers: the Industrial Pipes pack's straight pipe (CREDITS.md), stretched floor to ceiling,
+ // with its own materials. Like the Detail set dressing they have no collision. False if the asset is missing.
+ // Plain components, not instances: the imported glTF materials are not flagged for instancing.
+ UStaticMesh* PipeMesh=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Env/Props/RH_PipeStraight.RH_PipeStraight"));
+ auto ShopPipe=[&](FVector Pos)->bool{
+  if(!PipeMesh)return false;
+  auto OwnerActor=GetWorld()->SpawnActor<AActor>();
+  auto Pipe=NewObject<UStaticMeshComponent>(OwnerActor);
+  OwnerActor->SetRootComponent(Pipe);
+  Pipe->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+  Pipe->SetCanEverAffectNavigation(false);
+  Pipe->SetStaticMesh(PipeMesh);
+  Pipe->SetRelativeLocation(Pos);Pipe->SetRelativeScale3D(FVector(1,1,334./278.9));
+  Pipe->RegisterComponent();
+  // An invisible solid post, so the player and the pursuer's steering both treat the riser as an obstacle.
+  auto Post=NewObject<UCapsuleComponent>(OwnerActor);
+  Post->SetupAttachment(Pipe);Post->SetAbsolute(false,false,true);
+  Post->InitCapsuleSize(20,167);Post->SetRelativeLocation({0,0,167});
+  Post->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+  Post->RegisterComponent();
+  return true;
+ };
  for(int i=-5;i<14;++i) Detail({i*100.,0,.1},{.009,14,.002},Ink);
  for(int i=-6;i<=6;++i) Detail({400,i*100.,.1},{20,.009,.002},Ink);
  for(int i:{-1,1}){
@@ -199,8 +244,10 @@ void AShopPawn::BeginPlay(){
   Detail({378,i*90.,158},{.4,.08,.18},Red);
   for(int j=0;j<3;++j){
    const double X=880+j*70.;
-   Detail({X,i*245.,167},{.32,.32,3.34},j==1?Rust:Steel,Drum);
-   for(int k=0;k<4;++k)Detail({X,i*245.,60.+80*k},{.36,.36,.09},Gold,Drum);
+   if(!ShopPipe({X,i*245.,0})){
+    Detail({X,i*245.,167},{.32,.32,3.34},j==1?Rust:Steel,Drum);
+    for(int k=0;k<4;++k)Detail({X,i*245.,60.+80*k},{.36,.36,.09},Gold,Drum);
+   }
   }
   for(int j=0;j<4;++j)Detail({908,i*220.,40.+j*35},{.16,2.5,.05},Rust);
   // Shop shelving and rows of tins along both outer walls.
@@ -286,12 +333,39 @@ void AShopPawn::BeginPlay(){
  // Optional evidence: a receipt on the floor by the left shelves.
  ReceiptProp=Box({-250,-560,2},{.16,.1,.01},Ivory,nullptr,false);
  Detail({-250,-560,3},{.12,.012,.005},Ink);
- // A tall faceless figure with two red eyes. Used for the shop pursuer and the apparition at home.
- auto Figure=[&](FVector Where){
+ // The figures. Kind 1: the pale boy, a still posed mesh (NoEdge, CREDITS.md), for things glimpsed and gone.
+ // Kind 3: the same boy leaning in, arms reaching, black eyes: every jump scare.
+ // Kind 2: the walking dead man (Tony Flanagan, CC BY, CREDITS.md), animated: the hunter, everything that moves.
+ // Kind 0, or a missing asset: the original tall faceless figure with two red eyes. All face +X.
+ UStaticMesh* ChildMesh=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Env/Props/RH_GhostChild.RH_GhostChild"));
+ UStaticMesh* LungeMesh=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Env/Props/RH_GhostChildLunge.RH_GhostChildLunge"));
+ USkeletalMesh* ZombieMesh=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Env/Creatures/Zombie/SK_Zombie.SK_Zombie"));
+ auto Figure=[&](FVector Where,int32 Kind=0,const TCHAR* Clip=TEXT("Walk")){
   auto F=GetWorld()->SpawnActor<AActor>();
   auto Root=NewObject<USceneComponent>(F);
   F->SetRootComponent(Root);
   Root->RegisterComponent();
+  F->SetActorLocation(Where);
+  F->SetActorHiddenInGame(true);
+  if(UStaticMesh* Still=Kind==1?ChildMesh:Kind==3?LungeMesh:nullptr){
+   auto M=NewObject<UStaticMeshComponent>(F);
+   M->SetupAttachment(Root);M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+   M->SetStaticMesh(Still);M->RegisterComponent();
+   return F;
+  }
+  if(Kind==2&&ZombieMesh){
+   auto S=NewObject<USkeletalMeshComponent>(F);
+   S->SetupAttachment(Root);S->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+   S->SetSkeletalMesh(ZombieMesh);
+   S->SetRelativeRotation(FRotator(0,ZombieYaw,0));S->SetRelativeScale3D(FVector(1.12)); // about 1.85 m
+   // Hidden figures are parked most of the time: do not pay for their animation until they are seen.
+   S->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+   S->RegisterComponent();
+   const FString Path=FString::Printf(TEXT("/Game/Env/Creatures/Zombie/A_Zombie_%s.A_Zombie_%s"),Clip,Clip);
+   if(auto A=LoadObject<UAnimSequence>(nullptr,*Path))S->PlayAnimation(A,true);
+   else UE_LOG(LogTemp,Warning,TEXT("HSII: zombie clip %s missing"),Clip);
+   return F;
+  }
   auto Limb=[&](FVector Pos,FVector Size,UMaterialInterface* Mat,UStaticMesh* Shape){
    auto M=NewObject<UStaticMeshComponent>(F);
    M->SetupAttachment(Root);
@@ -306,16 +380,16 @@ void AShopPawn::BeginPlay(){
    Limb({0,s*30.,120},{.12,.12,1.5},Ink,Drum);
    Limb({18,s*7.,226},{.05,.05,.05},Red,Ball);
   }
-  F->SetActorLocation(Where);
   F->SetActorHiddenInGame(true);
   return F;
  };
  // The presence that follows the player through the machine room. Hidden until the escape.
- Stalker=Figure({420,0,0});
+ Stalker=Figure({420,0,0},2,TEXT("Run"));
  // The figure used by every jump scare. Parked out of the world until it is needed.
- Lunger=Figure({0,0,-5000});
+ Lunger=Figure({0,0,-5000},LungeMesh?3:2,TEXT("Scream"));
+ LungeEye=LungeMesh?140.f:ZombieMesh?190.f:226.f; // the figure's eye height, lined up with the player's
  // The thing that walks the library once the lights are down.
- Hunter=Figure({600,12300,-5000});
+ Hunter=Figure({600,12300,-5000},2);
 
  auto Lamp=[&](FVector Pos,FLinearColor Color,float Intensity,float Radius){
   auto A=GetWorld()->SpawnActor<AActor>();
@@ -366,12 +440,16 @@ void AShopPawn::BeginPlay(){
   auto A=GetWorld()->SpawnActor<AActor>();
   auto M=NewObject<UStaticMeshComponent>(A);A->SetRootComponent(M);
   M->SetStaticMesh(Mesh);
+  // RH_ meshes are downloaded models (CREDITS.md) that keep their own textured materials, except
+  // slots named Game<Finish> (GameWood...), which take the game's finish like the Blender props.
+  const bool Own=FString(Name).StartsWith(TEXT("RH_"));
   const auto& Slots=Mesh->GetStaticMaterials();
   for(int32 i=0;i<Slots.Num();++i){
    const FString Slot=Slots[i].MaterialSlotName.ToString();
    UMaterialInterface* Mat=nullptr;
    for(const auto& O:Over)if(Slot.StartsWith(O.Key))Mat=O.Value;
-   M->SetMaterial(i,Mat?Mat:Finish(Slot));
+   if(Own&&!Mat&&!Slot.StartsWith(TEXT("Game")))continue;
+   M->SetMaterial(i,Mat?Mat:Finish(Own?Slot.RightChop(4):Slot));
   }
   if(!Solid){M->SetCollisionEnabled(ECollisionEnabled::NoCollision);M->SetCastShadow(false);}
   M->SetRelativeLocationAndRotation(Pos,FRotator(0,Yaw,0));M->SetRelativeScale3D(Scale);M->RegisterComponent();
@@ -399,21 +477,22 @@ void AShopPawn::BeginPlay(){
  if(!Prop(TEXT("SM_Kitchen"),{870,5435,0},90))Box({950,5440,45},{4.6,.45,.9},Steel);
  if(!Prop(TEXT("SM_Fridge"),{1150,5440,0},90))Box({1150,5460,95},{.7,.7,1.9},Ivory);
  if(!Prop(TEXT("SM_Table"),{920,5650,0},90))Box({920,5650,38},{1.2,.8,.76},Wood);
- KitchenChair=Prop(TEXT("SM_Chair"),{1030,5720,0},0);
+ KitchenChair=Prop(TEXT("RH_KitchenChair"),{1030,5720,0},0);
+ if(!KitchenChair)KitchenChair=Prop(TEXT("SM_Chair"),{1030,5720,0},0);
  if(!KitchenChair)KitchenChair=Box({1030,5720,25},{.45,.45,.5},Wood);
  // Living room
  if(!Prop(TEXT("SM_Sofa"),{900,6540,0},-90))Box({900,6510,35},{2.2,.8,.7},Purple);
- if(!Prop(TEXT("SM_TV"),{630,6350,0},0)){Box({640,6350,40},{.4,1.6,.8},Wood);Detail({660,6350,110},{.04,1.1,.62},Screen);}
+ if(!Prop(TEXT("RH_TV"),{630,6350,0},0)&&!Prop(TEXT("SM_TV"),{630,6350,0},0)){Box({640,6350,40},{.4,1.6,.8},Wood);Detail({660,6350,110},{.04,1.1,.62},Screen);}
  for(const FVector& At:{FVector(800,6000,310),FVector(-100,6000,310),FVector(950,5650,310)})Prop(TEXT("SM_Pendant"),At,0,FVector(1),false);
  Box({900,6350,20},{1,.6,.4},Wood);
  HallLight=Lamp({800,6000,280},FLinearColor(1,.78,.5),900,700);
  Lamp({-100,6000,280},FLinearColor(1,.7,.45),500,600);
  Lamp({950,5650,280},FLinearColor(.8,.95,1),700,550);
  TvLight=Lamp({700,6350,110},FLinearColor(.4,.6,1),0,500);
- Apparition=Figure({1300,6055,0});
+ Apparition=Figure({1300,6055,0},1);
  Apparition->SetActorRotation(FRotator(0,180,0)); // faces back down the hall, toward the bedroom
  // Something standing in the far corner of the living room, facing the wall.
- Glimpse=Figure({680,6520,0});
+ Glimpse=Figure({680,6520,0},1);
  Glimpse->SetActorRotation(FRotator(0,110,0));
 
  // STREET: forty-one doors between the flat and the corner shop, around y=-6000.
@@ -503,11 +582,18 @@ void AShopPawn::BeginPlay(){
  auto PaperG=Surface(TEXT("Wallpaper"),{.95,.85,.7},170),PaperU=Surface(TEXT("Wallpaper"),{.7,.78,.95},170);
  auto HPlaster=Surface(TEXT("Plaster"),{.85,.83,.79},300),Boards=Surface(TEXT("FloorBoards"),{1,1,1},260);
  auto Rug=Surface(TEXT("Carpet"),{1.3,.75,.6},200),HTiles=Surface(TEXT("Tiles"),{.9,.95,.95},110,.7f);
- auto Cellar=Surface(TEXT("Concrete"),{.75,.75,.73},300),CellarWall=Surface(TEXT("Brick"),{.6,.55,.5},110);
+ auto Cellar=Surface(TEXT("Concrete"),{.39,.45,.46},300,.38f),CellarWall=Surface(TEXT("Brick"),{.44,.42,.36},110,.72f);
  // A wall from (X0,Y0) to (X1,Y1) in local coordinates, 20 thick, H tall from Z.
  auto Seg=[&](double X0,double Y0,double X1,double Y1,double Z,UMaterialInterface* M,double H=320.){
   const double LX=FMath::Abs(X1-X0),LY=FMath::Abs(Y1-Y0);
   if(LX<1&&LY<1)return;
+  if(H==320 && Z>=0){
+   for(double Side:{-11.,11.}){
+    const bool AlongX=LX>LY;
+    const FVector At=V((X0+X1)/2+(AlongX?0:Side),(Y0+Y1)/2+(AlongX?Side:0),Z);
+    if(auto* Trim=Prop(TEXT("SM_Skirting"),At,AlongX?90:0,{1,FMath::Max(LX,LY)/100,1},false))HouseActors.Add(Trim);
+   }
+  }
   HouseActors.Add(Box(V((X0+X1)/2,(Y0+Y1)/2,Z+H/2),{FMath::Max(LX,20.)/100,FMath::Max(LY,20.)/100,H/100},M));
  };
  // Walls along x (at local y) and along y (at local x) with 100 cm doorways, lintel above 215 cm.
@@ -553,17 +639,27 @@ void AShopPawn::BeginPlay(){
  Put(TEXT("SM_Railing"),V(645,-500,0),0);
  for(int i=0;i<6;++i)Put(TEXT("SM_Railing"),V(340+i*100,-100,340),90);
  // Rooms, lights and switches. Order is the save bitmask order.
- auto Room=[&](const TCHAR* Name,FBox B,FVector LampAt,FVector Switch,bool Pendant=true,FBox B2=FBox(ForceInit)){
+ auto Room=[&](const TCHAR* Name,FBox B,FVector LampAt,FVector Switch,bool Pendant=true,FBox B2=FBox(ForceInit),const TCHAR* Fixture=nullptr){
   FHouseRoom R;R.Name=Name;R.Box=B;R.Box2=B2;R.Switch=Switch;
   R.Lamp=Lamp(LampAt,FLinearColor(1,.72,.42),2200,950);R.Lamp->SetVisibility(false);
-  if(Pendant)Put(TEXT("SM_Pendant"),LampAt+FVector(0,0,20),0,FVector(1),false);
+  // A hanging fixture from CREDITS.md replaces the drum shade. It hangs from the ceiling (320) and casts
+  // no shadow, or its cage would black out the lamp inside it.
+  if(Pendant&&Fixture)if(AActor* F=Put(Fixture,FVector(LampAt.X,LampAt.Y,LampAt.Z+20),0,FVector(1),false)){
+   TArray<UStaticMeshComponent*> Parts;F->GetComponents(Parts);for(auto* P:Parts)P->SetCastShadow(false);
+   Pendant=false;
+  }
+  if(Pendant){
+   HouseActors.Add(Box(LampAt+FVector(0,0,19),{.48,.48,.022},Ivory,Drum,false));
+   HouseActors.Add(Box(LampAt+FVector(0,0,17),{.32,.32,.022},HPlaster,Drum,false));
+   Put(TEXT("SM_Pendant"),LampAt+FVector(0,0,20),0,FVector(1),false);
+  }
   Rooms.Add(R);
  };
  auto RB=[&](double X0,double X1,double Y0,double Y1,double Z0,double Z1){return FBox(V(X0,Y0,Z0),V(X1,Y1,Z1));};
  const double G0=-20,G1=330,U0=330,U1=690,B0=-360,B1=-20;
- Room(TEXT("hall"),RB(-850,850,-100,100,G0,G1),V(300,0,300),V(780,88,130));
+ Room(TEXT("hall"),RB(-850,850,-100,100,G0,G1),V(300,0,300),V(780,88,130),true,FBox(ForceInit),TEXT("RH_Chandelier"));
  Room(TEXT("kitchen"),RB(-850,-300,100,600,G0,G1),V(-575,350,300),V(-505,112,130));
- Room(TEXT("dining room"),RB(-300,200,100,600,G0,G1),V(-50,350,300),V(20,112,130));
+ Room(TEXT("dining room"),RB(-300,200,100,600,G0,G1),V(-50,350,300),V(20,112,130),true,FBox(ForceInit),TEXT("RH_Chandelier"));
  Room(TEXT("living room"),RB(200,850,100,600,G0,G1),V(525,350,300),V(595,112,130));
  Room(TEXT("utility room"),RB(-850,-400,-600,-100,G0,G1),V(-625,-350,300),V(-555,-112,130));
  Room(TEXT("study"),RB(-400,0,-600,-100,G0,G1),V(-200,-350,300),V(-130,-112,130));
@@ -576,7 +672,11 @@ void AShopPawn::BeginPlay(){
  Room(TEXT("box room"),RB(290,850,-600,-300,U0,U1),V(570,-450,640),V(302,-380,470));
  Room(TEXT("basement"),RB(-850,850,-600,600,B0,B1),V(0,0,-60),V(700,-588,-210),false);
  Rooms.Last().Lamp->SetAttenuationRadius(1600);Rooms.Last().Lamp->SetLightColor(FLinearColor(.85,.9,1));
- for(const auto& R:Rooms)HouseActors.Add(Box(R.Switch,{.06,.06,.1},Ivory,nullptr,false));
+ for(const auto& R:Rooms){
+  const bool EndWall=R.Switch.X==12||R.Switch.X==302;
+  HouseActors.Add(Box(R.Switch,EndWall?FVector(.028,.12,.17):FVector(.12,.028,.17),Ivory,nullptr,false));
+  HouseActors.Add(Box(R.Switch,{.055,.055,.08},Coat,nullptr,false));
+ }
  // Doors: hinged leaves that open, close and slam. X-wall doors swing into the room (north +, south -).
  auto DoorX=[&](double X,double Y,double Z,double Side,bool Open){
   FHouseDoor D;D.Hinge=V(X-43,Y,Z);D.Closed=-90;D.Swing=90*Side;D.Open=D.Target=Open?1.f:0.f;
@@ -586,6 +686,29 @@ void AShopPawn::BeginPlay(){
  DoorX(-575,100,0,1,true);DoorX(-50,100,0,1,true);DoorX(525,100,0,1,true);DoorX(-625,-100,0,-1,false);DoorX(-200,-100,0,-1,false);
  DoorX(-575,100,340,1,false);DoorX(-50,100,340,1,false);DoorX(525,100,340,1,true);DoorX(-400,-100,340,-1,false);
  {FHouseDoor D;D.Hinge=V(290,-493,340);D.Closed=0;D.Swing=-90;D.Leaf=Put(TEXT("SM_DoorLeaf"),D.Hinge,0);if(D.Leaf)HDoors.Add(D);}
+ for(const auto& D:HDoors){
+  const bool Side=D.Closed==0;
+  auto Trim=[&](double Along,double Height,double Width,double Tall){
+   const FVector Axis=Side?FVector::RightVector:FVector::ForwardVector;
+   HouseActors.Add(Box(D.Hinge+Axis*(43+Along)+FVector(0,0,Height),
+    Side?FVector(.27,Width,Tall):FVector(Width,.27,Tall),Ivory,nullptr,false));
+  };
+  Trim(-53,107.5,.08,2.15);Trim(53,107.5,.08,2.15);Trim(0,219,1.14,.08);
+ }
+ // A half-cleared breakfast table and a pile of worn hardbacks.
+ for(double X:{-595.,-547.}){
+  HouseActors.Add(Box(V(X,322,76.5),{.23,.23,.012},Ivory,Drum,false));
+  HouseActors.Add(Box(V(X,322,82),{.092,.092,.105},HPlaster,Drum,false));
+  HouseActors.Add(Box(V(X,322,87.3),{.078,.078,.003},Ink,Drum,false));
+ }
+ for(int k=0;k<4;++k){
+  auto* Book=Box(V(-64+k*1.4,344,77.5+k*3.6),{.25,.17,.035},k%2?Rust:Coat,nullptr,false);
+  Book->SetActorRotation(FRotator(0,k*7-12,0));HouseActors.Add(Book);
+ }
+ for(int k=0;k<3;++k){
+  auto* Page=Box(V(-18+k*2,360,76+k*.18),{.21,.295,.0015},Ivory,nullptr,false);
+  Page->SetActorRotation(FRotator(0,k*11,0));HouseActors.Add(Page);
+ }
  Put(TEXT("SM_Door"),V(838,0,0),180);
  // Windows onto the night street: the sash frame stands proud of the wall face, the pane shows the street.
  UMaterialInterface* NightPane=Picture(StreetArt,.05f);
@@ -596,25 +719,59 @@ void AShopPawn::BeginPlay(){
  Window(700,590,38,-90);Window(-80,-590,38,90);Window(700,590,378,-90);Window(-575,590,378,-90);Window(-425,-590,378,90);Window(-840,350,38,0);
  // Furniture, ground floor.
  Put(TEXT("SM_Kitchen"),V(-575,561,0),-90);Put(TEXT("SM_Fridge"),V(-345,560,0),-90);
- Put(TEXT("SM_Table"),V(-575,320,0),0);Put(TEXT("SM_Chair"),V(-660,320,0),0);Put(TEXT("SM_Chair"),V(-490,320,0),180);
- Put(TEXT("SM_Table"),V(-50,350,0),90);Put(TEXT("SM_Chair"),V(-50,265,0),90);Put(TEXT("SM_Chair"),V(-50,435,0),-90);
+ Put(TEXT("SM_Table"),V(-575,320,0),0);
+ if(!Put(TEXT("RH_KitchenChair"),V(-660,320,0),0))Put(TEXT("SM_Chair"),V(-660,320,0),0);
+ if(!Put(TEXT("RH_KitchenChair"),V(-490,320,0),180))Put(TEXT("SM_Chair"),V(-490,320,0),180);
+ // Dining room: the Old Furniture Pack table and chairs (CREDITS.md). The table runs along y, so its
+ // chairs sit past its ends; the placeholder set stays as the fallback.
+ if(Put(TEXT("RH_DiningTable"),V(-50,350,0),90)){
+  if(!Put(TEXT("RH_DiningChair"),V(-50,240,0),90))Put(TEXT("SM_Chair"),V(-50,240,0),90);
+  if(!Put(TEXT("RH_DiningChair"),V(-50,460,0),-90))Put(TEXT("SM_Chair"),V(-50,460,0),-90);
+ }else{Put(TEXT("SM_Table"),V(-50,350,0),90);Put(TEXT("SM_Chair"),V(-50,265,0),90);Put(TEXT("SM_Chair"),V(-50,435,0),-90);}
  HouseActors.Add(Box(V(-50,588,170),{.9,.02,.6},Picture(HomeArt,.35f),nullptr,false));
- Put(TEXT("SM_Sofa"),V(525,540,0),-90);Put(TEXT("SM_TV"),V(820,330,0),180);Put(TEXT("SM_Table"),V(525,330,0),0,{.7f,.6f,.55f});
- Put(TEXT("SM_Landline"),V(650,80,0),-90);
+ // Living room: the pack's worn couch, back to the north wall (its loose cushions spill toward the room),
+ // and its rug under the coffee table.
+ if(!Put(TEXT("RH_Couch"),V(525,508,0),-90))Put(TEXT("SM_Sofa"),V(525,540,0),-90);
+ Put(TEXT("RH_Rug"),V(525,330,0),0,FVector(1),false);
+ // The family dog (German Shepherd, RetroStyle Games; CREDITS.md): it stands by the living-room wall, breathing,
+ // watching the door. No collision, so it can never block the route. Skipped if the asset is missing.
+ if(USkeletalMesh* DogMesh=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Env/Creatures/Dog/SK_GermanShepherd.SK_GermanShepherd"))){
+  AActor* Dog=GetWorld()->SpawnActor<AActor>();
+  auto* S=NewObject<USkeletalMeshComponent>(Dog);Dog->SetRootComponent(S);
+  S->SetSkeletalMesh(DogMesh);S->SetCollisionEnabled(ECollisionEnabled::NoCollision);S->RegisterComponent();
+  // Slot 0 is the body, slot 1 the fur cards (masked by the texture's alpha); see Unreal/import_dog.py.
+  if(auto* Body=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Env/Creatures/Dog/M_Dog.M_Dog")))S->SetMaterial(0,Body);
+  if(auto* Fur=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Env/Creatures/Dog/M_DogFur.M_DogFur")))S->SetMaterial(1,Fur);
+  // The mesh looks down -X, so yaw 38 turns its head to the hall door.
+  Dog->SetActorLocationAndRotation(V(690,230,0),FRotator(0,38,0));
+  if(auto* Idle=LoadObject<UAnimSequence>(nullptr,TEXT("/Game/Env/Creatures/Dog/A_Dog_IdleBreathing.A_Dog_IdleBreathing")))S->PlayAnimation(Idle,true);
+  HouseActors.Add(Dog);
+ }else UE_LOG(LogTemp,Warning,TEXT("HSII: dog asset missing"));
+ // Hall: a Victorian chair from the Mansion Hotel pack beside the phone table.
+ Put(TEXT("RH_Armchair"),V(545,60,0),-90);
+ if(!Put(TEXT("RH_TV"),V(820,330,0),180))Put(TEXT("SM_TV"),V(820,330,0),180);Put(TEXT("SM_Table"),V(525,330,0),0,{.7f,.6f,.55f});
+ if(!Put(TEXT("RH_PhoneTable"),V(650,80,0),-90))Put(TEXT("SM_Landline"),V(650,80,0),-90);
  HouseActors.Add(Box(V(-300,88,170),{.8,.02,.5},Picture(FlatArt,.3f),nullptr,false));
  Put(TEXT("SM_Boiler"),V(-840,-350,0),0);Put(TEXT("SM_Crate"),V(-500,-520,0),12);Put(TEXT("SM_Crate"),V(-780,-200,0),-8);
  Put(TEXT("SM_Wardrobe"),V(-700,-570,0),90);
- Put(TEXT("SM_Desk"),V(-200,-560,0),90);Put(TEXT("SM_Bookshelf"),V(-385,-350,0),0);Put(TEXT("SM_Chair"),V(-200,-480,0),-90);
+ // Bookcases from the Old Furniture Pack: 56 cm deep, so they stand 30 cm off the wall face, not 5.
+ auto Shelf=[&](FVector At,float Yaw,FVector Old){if(!Put(TEXT("RH_Bookcase"),At,Yaw))Put(TEXT("SM_Bookshelf"),Old,Yaw);};
+ Put(TEXT("SM_Desk"),V(-200,-560,0),90);Shelf(V(-360,-350,0),0,V(-385,-350,0));Put(TEXT("SM_Chair"),V(-200,-480,0),-90);
  // Upper floor.
  Put(TEXT("SM_Bed"),V(720,400,340),180);Put(TEXT("SM_Wardrobe"),V(240,450,340),0);Put(TEXT("SM_Desk"),V(450,560,340),-90);
- Put(TEXT("SM_Bed"),V(-180,480,340),0,{.85f,.9f,1});Put(TEXT("SM_Wardrobe"),V(170,250,340),180);Put(TEXT("SM_Bookshelf"),V(-50,585,340),-90);
+ Put(TEXT("SM_Bed"),V(-180,480,340),0,{.85f,.9f,1});Put(TEXT("SM_Wardrobe"),V(170,250,340),180);Shelf(V(-50,560,340),-90,V(-50,585,340));
  Put(TEXT("SM_Bath"),V(-575,560,340),0);Put(TEXT("SM_Basin"),V(-840,300,340),0);
- Put(TEXT("SM_Desk"),V(-425,-560,340),90);Put(TEXT("SM_Bookshelf"),V(-835,-350,340),0);Put(TEXT("SM_Crate"),V(-150,-500,340),20);
+ Put(TEXT("SM_Desk"),V(-425,-560,340),90);Shelf(V(-810,-350,340),0,V(-835,-350,340));Put(TEXT("SM_Crate"),V(-150,-500,340),20);
  Put(TEXT("SM_Crate"),V(500,-500,340),0);Put(TEXT("SM_Crate"),V(700,-450,340),25);
  // Basement.
  Put(TEXT("SM_FuseBox"),V(-840,-100,-340),0);Put(TEXT("SM_Boiler"),V(-840,300,-340),0);
+ // Pipework from the Industrial Pipes pack (CREDITS.md): risers either side of the boiler, a valve run
+ // above it and a pressure gauge by the fuse box. Wall runs stand off the wall by the handwheel's reach.
+ Put(TEXT("RH_PipeStraight"),V(-824,170,-340),0);Put(TEXT("RH_PipeStraight"),V(-824,430,-340),0);
+ Put(TEXT("RH_PipeValve"),V(-806,300,-100),90,FVector(1),false);
+ Put(TEXT("RH_PipeGauge"),V(-815,-330,-190),90,FVector(1),false);
  Put(TEXT("SM_Crate"),V(-780,120,-340),0);Put(TEXT("SM_Crate"),V(300,400,-340),10);Put(TEXT("SM_Crate"),V(450,450,-340),35);
- Put(TEXT("SM_Crate"),V(-300,-450,-340),-15);Put(TEXT("SM_Crate"),V(-500,500,-340),5);Put(TEXT("SM_Bookshelf"),V(835,200,-340),180);
+ Put(TEXT("SM_Crate"),V(-300,-450,-340),-15);Put(TEXT("SM_Crate"),V(-500,500,-340),5);Shelf(V(810,200,-340),180,V(835,200,-340));
  PhoneAt=V(650,60,0);FuseAt=V(-790,-100,-340);DrawerAt=V(450,510,340);
  // Hiding places: three wardrobes. You look out through the gap in the doors.
  HideSpots.Add({V(-700,-460,92),V(-700,-565,92),90});
@@ -636,7 +793,7 @@ void AShopPawn::BeginPlay(){
  Item(TEXT("card"),TEXT("blue card"),V(-200,-545,77),2,Box(V(-200,-545,77),{.1,.06,.005},Blue,nullptr,false));
  Item(TEXT("key"),TEXT("meter key"),V(-780,120,-258),2,Box(V(-780,120,-258),{.08,.03,.012},Gold,nullptr,false));
  // The thing in the house, and the figure that is only there when you are not looking straight at it.
- Ghost=Figure(V(0,0,-5000));Peeker=Figure(V(0,0,-5000));
+ Ghost=Figure(V(0,0,-5000),2);Peeker=Figure(V(0,0,-5000),1);
  }
 }
 void AShopPawn::Save(const FString& Slot){
@@ -681,6 +838,14 @@ bool AShopPawn::PlayScene(const FString& Scene){
  PumpStoryAudio();
  return true;
 }
+USoundBase* AShopPawn::MusicTrack(const FString& Name){
+ // Preloaded at start; the disk is only a fallback for a track added after the asset scan.
+ if(auto Found=MusicTracks.Find(FName(*Name)))return *Found;
+ const FString Path=TEXT("/Game/Archive/game/audio/music/")+Name;
+ USoundBase* S=FPackageName::DoesPackageExist(Path)?LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Name)):nullptr;
+ if(S)MusicTracks.Add(FName(*Name),S);
+ return S;
+}
 void AShopPawn::PumpStoryAudio(){
  for(const FString& Name:Story.Sounds){
   USoundBase* S=Sounds.FindRef(FName(*Name));
@@ -692,9 +857,7 @@ void AShopPawn::PumpStoryAudio(){
  if(Story.StopMusic&&Music)Music->FadeOut(3.f,0.f);
  Story.StopMusic=false;
  for(const FString& Name:Story.Music){
-  const FString Path=TEXT("/Game/Archive/game/audio/music/")+Name;
-  if(!FPackageName::DoesPackageExist(Path))continue;
-  if(auto S=LoadObject<USoundBase>(nullptr,*(Path+TEXT(".")+Name))){
+  if(auto S=MusicTrack(Name)){
    if(Music)Music->Stop();
    if(Volume>0)Music=UGameplayStatics::SpawnSound2D(this,S,Volume*.35f);
   }
@@ -752,7 +915,7 @@ void AShopPawn::TickScare(float Dt){
   const float T=.9f-ScareTime;
   // A 0.22 s rush from 2.6 m to 55 cm, then it holds in your face.
   const float Dist=T<.22f?FMath::Lerp(260.f,55.f,T/.22f):55.f;
-  FVector P=Eye+Fwd*Dist;P.Z=Eye.Z-226.;
+  FVector P=Eye+Fwd*Dist;P.Z=Eye.Z-LungeEye;
   Lunger->SetActorLocationAndRotation(P,(-Fwd).Rotation());
   if(ScareTime<=.2f&&!Lunger->IsHidden()){Lunger->SetActorHiddenInGame(true);Lunger->SetActorLocation({0,0,-5000});}
   if(Before>0&&ScareTime<=0&&Panel==0)Cue(TEXT("heartbeat_fast"),Eye);
@@ -770,6 +933,7 @@ void AShopPawn::Tick(float Dt){
  Super::Tick(Dt);
  auto C=Cast<APlayerController>(GetController()); if(!C||!State||!Door||!Light)return;
  TickScare(Dt);
+ MixHouse();
  if(Panel==10)return; // dying: the scare plays, then the death screen
  auto Hit=[C](FKey K){return C->WasInputKeyJustPressed(K);};
  bool Use=Hit(EKeys::E)||Hit(EKeys::Gamepad_FaceButton_Bottom)||Hit(EKeys::Enter);
@@ -883,6 +1047,12 @@ void AShopPawn::Tick(float Dt){
  }
  if(Back){SaveSettings();Panel=SettingsReturn;}
  return;}
+ if(Panel==6&&State->House&&State->Chapter==1&&(Hit(EKeys::N)||Hit(EKeys::Gamepad_FaceButton_Top))){
+  State->Chapter=2;State->MemoryStep=0;Panel=0;State->Power=true;
+  State->LightsOn=7;State->DeadBulbs=0;State->Battery=100;
+  State->Position=FVector(-740,HouseY+175,92);State->Yaw=45;
+  ApplyHouse();PlayScene(TEXT("s_kitchen"));return;
+ }
  if(Panel==2||Panel==6){if(Use){Panel=Panel==2?0:1;if(!Panel)Save(TEXT("HSII_auto"));}return;}
  if(Panel==5){if(Use){Load(TEXT("HSII_auto"));} if(Back){Panel=1;} return;}
  if(Panel==4){
@@ -933,7 +1103,7 @@ void AShopPawn::Tick(float Dt){
  }else{
   if(TorchCharge>0&&TorchCharge<.4f&&State->House&&State->Battery<=0){Message=TEXT("The phone is dead. Find a battery pack.");Notice=2;}
   else if(TorchCharge>0&&TorchCharge<.4f&&TorchDead<=0)Torch->ToggleVisibility();
-  else if(TorchCharge>0&&TorchCharge<.4f){Message=TEXT("The torch is dead. Give it a moment.");Notice=1.5f;}
+  else if(TorchCharge>0&&TorchCharge<.4f){Message=TEXT("The flashlight is dead. Give it a moment.");Notice=1.5f;}
   TorchCharge=0;
  }
  if(!ControlsAdded&&Controls)if(auto Sub=ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(C->GetLocalPlayer())){Sub->AddMappingContext(Controls,0);ControlsAdded=true;}
@@ -1038,8 +1208,8 @@ void AShopPawn::Tick(float Dt){
    }
    if(Near(1390,-5700)){Prompt=TEXT("E / A   Enter the school library");if(Use){Go({-450,12000,100},0,Cover,TEXT("THE SCHOOL LIBRARY"));return;}}
    else if(Near(4000,-6000)){
-    if(State->Photo){Prompt=TEXT("E / A   Enter the corner shop");if(Use){Go({0,0,100},0,nullptr,nullptr);if(!PlayScene(TEXT("s_corner_shop"))){Message=TEXT("There is a corner shop forty-one doors from my flat.");Notice=4;}return;}}
-    else{Prompt=TEXT("The corner shop is locked. Something is waiting at the school first.");if(Use){Message=TEXT("The door won't give. Through the glass, a blue card on the counter.");Notice=3;}}
+    if(State->Photo){Prompt=TEXT("E / A   Enter the corner store");if(Use){Go({0,0,100},0,nullptr,nullptr);if(!PlayScene(TEXT("s_corner_shop"))){Message=TEXT("There is a corner store forty-one doors from my apartment.");Notice=4;}return;}}
+    else{Prompt=TEXT("The corner store is locked. Something is waiting at the school first.");if(Use){Message=TEXT("The door won't give. Through the glass, a blue card on the counter.");Notice=3;}}
    }
    else if(Near(-560,-6000)){Prompt=TEXT("E / A   Go home");if(Use){Go({1100,6000,100},180,nullptr,nullptr);return;}}
   }
@@ -1157,7 +1327,8 @@ void AShopPawn::Tick(float Dt){
  Prompt=FString::Printf(TEXT("Dial %d    Q / X rotate    E / A confirm"),Dial);
  if(Hit(EKeys::Q)||Alt){Dial=ShopRules::Rotate(Dial);Cue(TEXT("clock_tick_tock_01"),FVector(820,0,120));}
  if(Use){if(ShopRules::Unlock(Step,Dial)){Step=3;Notice=0;Cue(TEXT("heartbeat_fast"),GetActorLocation());Timer=ShopRules::Seconds(State->Trust);
-  Stalker->SetActorLocation({420,0,0});Stalker->SetActorHiddenInGame(false);StalkerCue=0;}
+  // Facing into the room (+X) from the first frame, not left turned from an earlier attempt.
+  Stalker->SetActorLocationAndRotation({420,0,0},FRotator::ZeroRotator);Stalker->SetActorHiddenInGame(false);StalkerCue=0;}
  else {Message=TEXT("The room echoes the wrong number.");Notice=2;}}}}
  else if(Step==3){
  Timer-=Dt;Prompt=FString::Printf(TEXT("Reach the far exit!  %.1f"),Timer);
@@ -1240,10 +1411,15 @@ void AShopHUD::DrawHUD(){
   Label(TEXT("II"),274,-175,3.2f,Accent);
   DrawRect(Accent,W*.075f,H*.5f-72*S,64*S,3*S);
   Label(TEXT("NEW GAME"),0,-18,1.2f,Paper);Label(TEXT("ENTER   /   A"),242,-13,.75f,Accent);
-  Label(TEXT("PROTOTYPE ROUTE  (the corner shop)     P"),0,150,.7f,Paper);
+  Label(TEXT("PROTOTYPE ROUTE  (the corner store)     P"),0,150,.7f,Paper);
   Label(TEXT("CONTINUE"),0,38,1.2f,Paper);Label(TEXT("C   /   X"),242,43,.75f,Accent);
   Label(TEXT("SETTINGS"),0,94,1.2f,Paper);Label(TEXT("S   /   Y"),242,99,.75f,Accent);
   Label(TEXT("THE HOUSE     /     NON-CANONICAL PROTOTYPE"),0,248,.68f,Paper);
+  // Third-party model credits. Keep in step with CREDITS.md.
+  Label(TEXT("3D models via RenderHub:   Old TV Set Type 1 by MMr3dLab     Old Telephone X1 by chhatrashal"),0,292,.5f,Paper);
+  Label(TEXT("Props Old Dirty Chair by MC3D57     Industrial Pipes Asset Pack by MagicCGIStudios"),0,316,.5f,Paper);
+  Label(TEXT("Via Fab:   Old Furniture Pack by BB Arts (CC BY 4.0)     Abandoned Old Horror Mansion Hotel by karaman"),0,340,.5f,Paper);
+  Label(TEXT("German Shepherd 3D Dog Model by RetroStyle Games     Realistic 3D Child Character by NoEdge     Zombie Number 10 by Tony Flanagan (CC BY 4.0)"),0,364,.5f,Paper);
   if(P->Notice>0)Label(P->Message,0,175,.85f,Accent);
   return;
  }
@@ -1284,7 +1460,10 @@ void AShopHUD::DrawHUD(){
   }
   if(P->Panel==6){
    DrawRect(FLinearColor::Black,0,0,W,H);
-   Center(TEXT("The drawer is shut. The phone rings four times, and stops.\n\nEND OF CHAPTER ONE"),H*.4f,1.4f,Paper);
+   if(P->State->Chapter==3){
+    Center(TEXT("END OF CHAPTER THREE"),H*.4f,1.4f,Paper);
+   }else Center(TEXT("The drawer is shut. The phone rings four times, and stops.\n\nEND OF CHAPTER ONE"),H*.4f,1.4f,Paper);
+   if(P->State->Chapter==1)Center(TEXT("N / Y   Continue into chapter two"),H*.57f,1.f,Paper);
    Center(TEXT("NON-CANONICAL PROTOTYPE        Enter / A   Menu"),H*.7f,1.f,FLinearColor(.6f,.58f,.52f));
    return;
   }
@@ -1301,6 +1480,7 @@ void AShopHUD::DrawHUD(){
    Flash();return;
   }
   if(P->CaptionTime>0&&P->Subtitles)Center(P->Caption,H*.12f,1.1f*P->CaptionScale,FLinearColor(.85f,.8f,.7f,.9f));
+  if(P->State->Chapter>1)Center(FString::Printf(TEXT("NIGHTMARE   /   %d     NON-CANONICAL"),P->State->Chapter),H*.06f,.88f,Paper);
   if(!P->HousePrompt.IsEmpty())Center(P->HousePrompt,H*.62f,1.f,FLinearColor(.85f,.8f,.7f,.75f));
   if(P->Notice>0)Center(P->Message,H*.82f,1.15f,FLinearColor(.93f,.85f,.7f,FMath::Clamp(P->Notice,0.f,1.f)));
   if(P->Torch&&P->Torch->IsVisible())DrawText(FString::Printf(TEXT("%d%%"),FMath::RoundToInt(P->State->Battery)),FLinearColor(.7f,.75f,.8f,.5f),W-70*S,H-34*S,GEngine->GetSmallFont(),1.f*S);
@@ -1311,7 +1491,7 @@ void AShopHUD::DrawHUD(){
  FString T=P->Prompt;
  switch(P->Panel){
  case 1:T=TEXT("HS OF DEATH II    /    NON-CANON TEST\n\nEnter / A   New game     C / X   Continue     S / Y   Settings");break;
- case 2:T=TEXT("4:06     /     Your room\nThere is a corner shop forty-one doors from my flat. Tonight the phone rings first.\n\nEnter / A   Begin");break;
+ case 2:T=TEXT("4:06     /     Your room\nThere is a corner store forty-one doors from my apartment. Tonight the phone rings first.\n\nEnter / A   Begin");break;
  case 7:{
   T=TEXT("INVENTORY  /  EVIDENCE");
   if(P->State->Stage)T+=TEXT("\n-  Blue price card. Handwritten in blue marker. The figures read 4:06.");
@@ -1341,9 +1521,9 @@ void AShopHUD::DrawHUD(){
   break;}
  case 5:T=(P->DeathReason.IsEmpty()?FString(TEXT("The room closes.")):P->DeathReason)+TEXT("\n\nEnter / A   Retry from checkpoint     Esc / B   Menu");break;
  case 6:
-  T=ShopRules::Outcome(P->Timer,true,P->State->Trust)==2?TEXT("Two sets of footsteps outside. The keeper kept their word."):TEXT("Only your footsteps. The shop door locks behind you.");
+  T=ShopRules::Outcome(P->Timer,true,P->State->Trust)==2?TEXT("Two sets of footsteps outside. The keeper kept their word."):TEXT("Only your footsteps. The store door locks behind you.");
   if(P->State->Receipt)T+=TEXT("\nIn your pocket, the receipt. Tomorrow's date. Your handwriting.");
-  T+=TEXT("\nHome again. The flat is exactly as you left it, except the photograph is on your pillow.");
+  T+=TEXT("\nHome again. The apartment is exactly as you left it, except the photograph is on your pillow.");
   T+=TEXT("\n\nENDING  /  NON-CANONICAL PROTOTYPE      Enter / A   Menu");break;
  case 8:T=TEXT("PAUSED\n\nEnter / A   Resume     S / Y   Settings     M / X   Save and quit to menu");break;
  case 9:T=P->Inspecting==1

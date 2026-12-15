@@ -18,8 +18,10 @@
 // The director is switched off for determinism; its events are fired directly.
 class FHouseRoute final : public IAutomationLatentCommand {
  FAutomationTestBase* Test;
- double Deadline=FPlatformTime::Seconds()+240;
+ double Deadline=FPlatformTime::Seconds()+480;
  float Next=0, Mark=0, SaveSanity=0;
+ int32 Survey=0;
+ bool TorchBefore=false; // the torch state before the room survey, restored afterwards
  int32 Step=0, Sub=0, Count=0;
  const bool Capture=FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"));
  FKey Held;
@@ -60,15 +62,45 @@ public:
    case 0: Check(P->Panel==1,TEXT("Main menu"));Tap(EKeys::Enter);break;
    case 1: Check(P->Panel==2&&P->State->House,TEXT("House opening card"));Shot();Tap(EKeys::Enter);break;
    case 2:
+    if(Capture&&FParse::Param(FCommandLine::Get(),TEXT("HSIIRooms"))&&Survey<=56){
+     static const FVector2D Positions[]={{730,0},{-735,175},{110,175},{310,180},{-480,-180},{-85,-185},{80,-140},
+       {730,0},{-400,175},{95,180},{355,185},{-130,-180},{365,-360},{470,310}};
+     const int32 Index=Survey/4;
+     if(Survey==0)TorchBefore=P->Torch->IsVisible();
+     if(Survey==56){
+      // Leave the torch exactly as the survey found it, so the route's F tap does what it does in play.
+      P->Torch->SetVisibility(TorchBefore);P->StartHouse();Next+=.5f;
+     }else if(Survey%2==0){
+      const bool Dark=Survey%4==2;
+      P->State->LightsOn=Dark?0:1<<Index;P->Torch->SetVisibility(Dark);
+      FVector Focus=P->Rooms[Index].Box.GetCenter();
+      Focus.Z=Index==13?-230:Index>=7?450:110;
+      if(Index==0||Index==7)Focus.X=-600;
+      StandLook(Positions[Index].X,Positions[Index].Y,Focus);
+      Next+=1.2f;
+     }else{
+      Check(P->RoomAt(P->GetActorLocation())==Index,TEXT("Survey camera in room"));
+      Check(P->Rooms[Index].Lamp->IsVisible()==(Survey%4==1),TEXT("Survey lighting"));
+      Shot();
+     }
+     ++Survey;return false;
+    }
+    P->PlanHunt(1,10);
+    Check(P->HuntPath.Num()>=8&&P->HuntPath[0].X==-575&&P->HuntPath.Last().X==525,TEXT("Kitchen to bedroom via stairs"));
+    P->PlanHunt(12,13);
+    Check(P->HuntPath.Num()>=10&&P->HuntPath[0].Y==HY-450&&P->HuntPath.Last().Z==-340,TEXT("Box room to basement"));
+    P->HuntPath.Reset();
     Check(P->Panel==0,TEXT("Playing"));Check(P->Rooms.Num()==14&&P->HDoors.Num()==10&&P->Items.Num()==8&&P->Candles.Num()==3,TEXT("House built"));
+    // The music folder was once left out of the packaged build, silently: every track must be loaded.
+    Check(P->MusicTracks.Num()>=8,FString::Printf(TEXT("Music loaded (%d of 8 tracks)"),P->MusicTracks.Num()));
     Check(P->RoomAt(P->GetActorLocation())==10,TEXT("Wakes in the bedroom"));
     P->DirectorOn=false;Mark=P->State->Sanity;Next+=2.f;break;
    case 3:
     Check(P->State->Sanity<Mark,TEXT("Sanity drains in the dark"));Shot();
     Tap(EKeys::F);Next+=.4f;break;
-   case 4: Check(P->Torch->IsVisible(),TEXT("Torch on"));Mark=P->State->Battery;Next+=2.f;break;
+   case 4: Check(P->Torch->IsVisible(),TEXT("Flashlight on"));Mark=P->State->Battery;Next+=2.f;break;
    case 5:
-    Check(P->State->Battery<Mark,TEXT("Battery drains with the torch on"));
+    Check(P->State->Battery<Mark,TEXT("Battery drains with the flashlight on"));
     StandLook(560,180,P->Rooms[10].Switch);Tap(EKeys::E);break;
    case 6:
     Check(P->RoomLit(10)&&P->Rooms[10].Lamp->IsVisible(),TEXT("Bedroom light on"));
@@ -108,8 +140,8 @@ public:
     StandLook(420,250,FVector(420,HY-200,120));break;
    case 18:{
     // Every director event, in the lit living room facing the open hall.
-    if(Sub==9){
-     Check(P->Events>=9,TEXT("Director events fired"));
+    if(Sub==11){
+     Check(P->Events>=11,TEXT("Director events fired"));
      Check(P->State->DeadBulbs>>3&1,TEXT("Bulb blew"));
      Check(P->ScareCount>Count,TEXT("Lunge scare"));
      P->State->Power=true;break;
@@ -128,11 +160,11 @@ public:
     P->Rooms[3].Flicker=0;P->State->Sanity=10;P->SinceHunt=999;P->DirectorOn=true;
     StandLook(340,450,P->HideSpots[1].Inside+FVector(0,0,40));break;
    case 20: Check(P->Haunting,TEXT("Hunt starts below 20 sanity"));Tap(EKeys::E);break;
-   case 21: Check(P->Hidden&&P->HideIndex==1,TEXT("Hidden in the wardrobe"));Hold(EKeys::RightMouseButton,1.0);break;
+   case 21: Check(P->Hidden&&P->HideIndex==1,TEXT("Hidden in the closet"));Hold(EKeys::RightMouseButton,1.0);break;
    case 22: Check(P->BreathHeld>.5f,TEXT("Holding breath"));Shot();Mark=P->State->Sanity;P->HauntClock=3.f+ShopRules::HuntLength()-.05f;break;
    case 23: Check(!P->Haunting,TEXT("Hunt ends"));Check(P->State->Sanity>Mark,TEXT("Relief after surviving"));Tap(EKeys::E);break;
    case 24:
-    Check(!P->Hidden,TEXT("Out of the wardrobe"));
+    Check(!P->Hidden,TEXT("Out of the closet"));
     // Caught in the open: the scare, then the death screen.
     P->State->Sanity=10;P->SinceHunt=999;break;
    case 25: Check(P->Haunting,TEXT("Second hunt"));P->HauntClock=3.5f;P->Ghost->SetActorHiddenInGame(false);
@@ -146,8 +178,37 @@ public:
     P->DirectorOn=false;
     StandLook(450,430,P->DrawerAt+FVector(0,0,80));Tap(EKeys::E);break;
    case 29: Check(P->State->Ended,TEXT("Items in the drawer"));Next+=2.8f;break;
-   case 30: if(P->Panel==0)return false;Check(P->Panel==6,TEXT("End of chapter"));Shot();Tap(EKeys::Enter);break;
+   case 30: if(P->Panel==0)return false;Check(P->Panel==6,TEXT("End of chapter"));Shot();Tap(EKeys::N);break;
    case 31:
+    Check(P->State->Chapter==2&&P->AreaOf(P->GetActorLocation())==4,TEXT("Second chapter in house"));
+    StandLook(730,0,FVector(810,HY,120));Sub=0;Next+=.6f;break;
+   case 32:
+   case 38:{
+    if(Step==38&&Sub==0){
+     Check(P->AreaOf(P->GetActorLocation())==3,TEXT("Store threshold"));
+     P->SetActorLocation({100,350,92});
+    }
+    // Reject 000, then exercise the dial through input events.
+    const FString Sequence=Step==32?TEXT("EEE++E++++E+++E"):TEXT("++++E+E+++E");
+    if(Sub==3&&Step==32)Check(P->LockCount==0&&P->AreaOf(P->GetActorLocation())==4,TEXT("Rejected incorrect count"));
+    if(Sub<Sequence.Len()){Tap(Sequence[Sub++]==TEXT('+')?EKeys::Up:EKeys::E);return false;}
+    break;}
+   case 33:
+    Check(P->AreaOf(P->GetActorLocation())==1,TEXT("Cup, book and sheet count opens street"));
+    P->SetActorLocation({1390,-5800,92});Next+=1.f;break;
+   case 34: Tap(EKeys::E);break;
+   case 35:
+    Check(P->State->Chapter==3&&P->AreaOf(P->GetActorLocation())==2,TEXT("Library threshold"));
+    P->SetActorLocation({-510,12200,92});Tap(EKeys::E);break;
+   case 36:
+    Check(P->State->MemoryStep==1,TEXT("Photograph examined"));
+    P->SetActorLocation({-560,12000,92});Tap(EKeys::E);break;
+   case 37:
+    Check(P->AreaOf(P->GetActorLocation())==1,TEXT("Library return"));
+    P->SetActorLocation({3920,-6000,92});Tap(EKeys::E);Sub=0;break;
+   case 39:
+    Check(P->Panel==6&&P->State->Chapter==3,TEXT("Reversed sequence ends third chapter"));Shot();Tap(EKeys::Enter);break;
+   case 40:
     Check(P->Panel==1,TEXT("Back to menu"));
     P->DirectorOn=true;P->SlotPrefix.Empty();
     for(const TCHAR* Slot:{TEXT("HSII_auto"),TEXT("HSII_manual"),TEXT("HSII_settings")})UGameplayStatics::DeleteGameInSlot(Prefix+Slot,0);

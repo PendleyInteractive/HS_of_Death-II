@@ -1,3 +1,19 @@
+# Validation record | December 15, 2026
+
+Full test, all on one build (Evidence/FullTest-Summary.txt):
+
+| Step | Result |
+|---|---|
+| Build + editor tests | PASS, 429 s (Evidence/FullTest-RunTests.txt) |
+| Package | PASS, 228 s |
+| Packaged routes | HSII.House.Route and HSII.Shop.Route Success, 53 screenshots (Evidence/FullTest-Route). Log: "preloaded 30 sounds, 8 music tracks" |
+| House room survey (-HSIIRooms) | Both routes Success, 81 screenshots (Evidence/HouseSurvey-20261215-084640) |
+| Frame recording 1440p | Both routes Success; 47,355 frames, median 4.4 ms, p99 5.8 ms; 6 frames over 33 ms (worst 159 ms), the known PSO hitches (Evidence/PerfBoy1440) |
+
+New in this build: every jump scare is the pale boy leaning in (RH_GhostChildLunge), the zombie is the hunter and the store chase; music is cooked and checked by the House route ("Music loaded (8 of 8 tracks)"); on-screen text is American English (flashlight, closet, apartment, corner store); the room survey restores the flashlight state; the pipes block movement.
+
+---
+
 # Validation record | December 13, 2026
 
 Paths below are relative to the project root. Evidence stays local. Read the performance report for resolution-specific results.
@@ -218,3 +234,34 @@ Realism is still limited by the procedural assets. Scanned Fab or Megascans asse
 ## Final launcher check on 2026-12-13
 
 CornerShopOptimized/Windows/HSII.exe completed HSII.Shop.Route with Success and exit 0. Evidence/Rendered/Game.log and Evidence/Rendered/Report/index.json survived the missing HTML template error. Reviewed ScreenShot00005.png (placeholder player at the door) and ScreenShot00007.png (timed escape and heartbeat caption) in Evidence/Rendered. All four profiled runs passed the route. See PERFORMANCE_REPORT.md for limits.
+
+## RenderHub props on 2026-12-14 (Claude Code)
+
+Four free RenderHub models (Extended Use License) were normalized in Blender (Tools/blender/rh_props.py), exported as GLB with textures capped at 1024 px, and imported to /Game/Env/Props/RH_* (Unreal/import_rh.py). Creators are listed in CREDITS.md and on the title screen.
+- House: RH_TV on its stand in the living room, two RH_KitchenChair at the kitchen table, RH_PhoneTable (hall table plus the old telephone) in the hall, and RH_PipeStraight x2, RH_PipeValve and RH_PipeGauge around the basement boiler.
+- Flat: RH_TV (the self-starting TV) and RH_KitchenChair (the chair scare).
+- Shop machine room: the six risers are now RH_PipeStraight.
+- Every placement falls back to the old Blender prop if the RH asset is missing.
+
+| Check | Result |
+|---|---|
+| Editor build | Succeeded (Evidence/BuildRH.txt) |
+| Run_Tests.bat | Exit 0. House.Route, Shop.Route, Progression and Checkpoint passed (Evidence/RunTestsRH.txt) |
+| Packaged, no survey | House.Route 75.7 s and Shop.Route 129.6 s, both Success (Evidence/RHRoute-NoSurvey2) |
+| Packaged, -HSIIRooms survey | House.Route fails at "Torch on". Pre-existing survey bug, see KNOWN_ISSUES.md. Room shots are valid (Evidence/HouseSurvey-20261214-205243) |
+
+Reviewed packaged screenshots (HouseSurvey-20261214-204107): living room TV on its stand (533), textured kitchen chairs (529), basement pipes and valve (553), shop risers (HouseSurvey-20261214-203208, 524).
+The first import was 655 MB of textures, 507 MB of it the TV's 8000 px source. Capping at 1024 px brought it to 65 MB.
+
+## Free Fab furniture and the dog on 2026-12-14 (Claude Code)
+
+All free, claimed on Fab (see CREDITS.md):
+- Old Furniture Pack (BB Arts, CC BY 4.0): couch, rug, dining table and chairs, four bookcases.
+- Abandoned Old Horror Mansion Hotel (karaman, free Personal licence): Victorian chair in the hall, lantern chandeliers in the hall and dining room.
+- German Shepherd (RetroStyle Games): rigged dog with 8 animations, idle breathing in the living room (Unreal/import_dog.py).
+
+| Check | Result |
+|---|---|
+| Run_Tests.bat | Exit 0 (Evidence/RunTestsDog2.txt) |
+| Packaged, no survey | House.Route 75.7 s and Shop.Route 129.5 s, both Success (Evidence/DogRoute) |
+| Packaged survey | Room shots valid; known torch failure (KNOWN_ISSUES.md). Living room with couch, rug and dog: HouseSurvey-20261214-223812/ScreenShot00991.png |

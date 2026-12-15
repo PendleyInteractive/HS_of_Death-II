@@ -9,12 +9,15 @@ NAMES = ["Ace", "Daniel", "Emma", "Jeremy", "John", "Sam", "Sandra", "Victor", "
 
 
 def material_type():
-    # Lit MToon so the torch and the shop lamps light the characters.
     enum = unreal.VRMImportMaterialType
-    for key in dir(enum):
-        if key.upper().replace("_", "") in ("VRMIMTMTOON", "MTOON"):
-            return getattr(enum, key)
-    raise RuntimeError("MToon material type not found in %s" % [k for k in dir(enum) if k.isupper()])
+    names = {key.upper().replace("_", ""): key for key in dir(enum)}
+    for mode in ("SSSPROFILE", "GLTF"):
+        for prefix in ("VRMIMT", ""):
+            key = names.get(prefix + mode)
+            if key:
+                unreal.log("VRM material selection: " + key)
+                return getattr(enum, key)
+    raise RuntimeError("Neither SSSProfile nor glTF is available")
 
 
 def main():
