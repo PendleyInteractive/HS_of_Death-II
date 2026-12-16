@@ -82,3 +82,48 @@ The same lines are drawn at the bottom of the title screen (Shop.cpp, title menu
 When adding a model, add a row here and a line to the in-game credits text.
 Check the license tag on the model's page first; skip anything marked
 "Personal Use Only" or "Editorial Use Only".
+
+Furniture and props from Poly Haven (polyhaven.com), all CC0 (public domain). Credited anyway:
+  Gothic Bed 01 - Kirill Sannikov
+  Old Bed Frame - Luca B
+  Vintage Day Bed - Aron Łyczek
+  Painted Wooden Nightstand - Kirill Sannikov
+  Classic Nightstand 01 - Kirill Sannikov
+  Alarm Clock 01 - Yann Kervran, James Ray Cock
+  Wooden Chair 01 - Jake Mobley
+  Green Chair 01 - Kirill Sannikov
+  Gallinera Chair - Ulan Cabanilla
+  Rockingchair 01 - Jorge Camacho
+  Dining Chair 02 - James Ray Cock
+  Dining Table - Aron Łyczek
+  Wooden Table 01 - Ethan Place
+  Coffee Table 01 - Fernando Quinn
+  Side Table 01 - James Ray Cock
+  Sofa 01 - Kirill Sannikov
+  Arm Chair 01 - Kirill Sannikov
+  Tea Set 01 - James Ray Cock, Rico Cilliers, Jurita Burger
+  Brass Goblets - Tina
+  Jug 01 - Kuutti Siitonen
+  Vintage Oil Lamp - Monsta3D
+  Desk Lamp Arm 01 - Yann Kervran, Kuutti Siitonen
+  Mantel Clock 01 - Yann Kervran, Rico Cilliers
+  Book Encyclopedia Set 01 - John Malcolm
+  Wooden Bookshelf Worn - Ulan Cabanilla
+  Painted Wooden Cabinet 02 - Kirill Sannikov
+  Gothic Commode 01 - Kirill Sannikov
+  Ornate Mirror 01 - James Ray Cock
+  Hanging Picture Frame 03 - James Ray Cock
+  Vintage Radio Transceiver - Mateusz Sadek
+  Cassette Player - Oday Abuzaeed
+  Vintage Electric Kettle - SV Garip
+  Electric Stove - Kuutti Siitonen
+  Antique Ceramic Vase 01 - James Ray Cock
+  Wooden Bowl 01 - Oliver Harries
+  Vintage Telephone Wall Clock - Adrian C
+  Throw Pillows 01 - Serhii Khromov
+  Can Rusted - Rahul Chaudhary
+Note: a desk telephone is not on Poly Haven; the telephone stays Old Telephone X1 (RenderHub).
+
+Textures from Poly Haven (CC0):
+  Worn Plaster Wall - Dimitrios Savva
+  Dark Planks - Rob Tuytel

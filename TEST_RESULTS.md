@@ -265,3 +265,20 @@ All free, claimed on Fab (see CREDITS.md):
 | Run_Tests.bat | Exit 0 (Evidence/RunTestsDog2.txt) |
 | Packaged, no survey | House.Route 75.7 s and Shop.Route 129.5 s, both Success (Evidence/DogRoute) |
 | Packaged survey | Room shots valid; known torch failure (KNOWN_ISSUES.md). Living room with couch, rug and dog: HouseSurvey-20261214-223812/ScreenShot00991.png |
+
+## Chapter one expansion and play timer on 2026-12-15 (Claude Code)
+
+Chapter one (The Rings) now runs: wake at 4:06, the phone rings four times and stops, check three locks (front door, kitchen window, cellar hatch; each one triggers a house event), the phone rings again, the call, the fuse trips, reset it in the basement, a scripted first hunt arrives about 25 s later at any sanity, find the three things (each carries a digit: photograph 0, blue card 6, meter key 4), then open the drawer's three-digit lock with 4-0-6 (the order of the time on the phone). A wrong code costs 8 sanity.
+
+Play timer: counts only real play (walking, inspecting, story scenes), per chapter and in total, saved in the save file. Not counted: menus, pause, settings, journal, death screen. A death-and-retry keeps the clock running. Shown in the journal (I), the pause screen and the chapter-end screen. Each candle save and chapter end appends a line to Unreal/Saved/PlayTimes.log (skipped in automated tests).
+
+| Check | Result |
+|---|---|
+| Tests/Rules.bat | PASS (new checks 29-35: locks, drawer code, digit order, play-clock panels) |
+| Editor build | Succeeded |
+| HSII.House.Route | Success: locks, silent phone, first hunt armed/scripted/survived/re-armed after reload, wrong then right drawer code, timer runs and survives a retry |
+
+Not done / not verified:
+- Nobody has timed a human playthrough. The 35-minute target is unmeasured; use PlayTimes.log from a first-time player. Adjust if it misses by more than about 30%.
+- The packaged build (Unreal/Builds) was not rebuilt; only the editor route ran. Run_Tests.bat (full suite) and the packaged route were not run.
+- The drawer ending is still at the end of chapter one. The plan moves it to chapter five; that waits until chapters two to five exist.

@@ -19,6 +19,8 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -435,14 +437,21 @@ void AShopPawn::BeginPlay(){
   return Plaster;
  };
  auto Prop=[&](const TCHAR* Name,FVector Pos,float Yaw,FVector Scale=FVector(1),bool Solid=true,const TMap<FString,UMaterialInterface*>& Over={})->AActor*{
-  UStaticMesh* Mesh=LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Env/Props/%s.%s"),Name,Name));
+  // PH_<id> is a Poly Haven model (CC0, CREDITS.md) imported under /Game/Env/PolyHaven/<id>.
+  const FString PhId=FString(Name).StartsWith(TEXT("PH_"))?FString(Name).RightChop(3):FString();
+  FString PhDir=PhId,PhMesh=PhId;PhId.Split(TEXT("/"),&PhDir,&PhMesh); // "PH_<id>/<mesh>" picks one part of a multi-mesh model
+  const bool PhPart=PhId.Split(TEXT("+"),&PhDir,&PhMesh); // "PH_<id>+<mesh>" adds a part (drawer, clock hand) where it belongs on the main mesh
+  UStaticMesh* Mesh=LoadObject<UStaticMesh>(nullptr,PhId.IsEmpty()?*FString::Printf(TEXT("/Game/Env/Props/%s.%s"),Name,Name):*FString::Printf(TEXT("/Game/Env/PolyHaven/%s/%s/StaticMeshes/%s.%s"),*PhDir,*PhDir,*PhMesh,*PhMesh));
   if(!Mesh){UE_LOG(LogTemp,Warning,TEXT("HSII: prop %s missing"),Name);return nullptr;}
+  // Poly Haven pivots vary, so stand the model on the floor with its footprint centred on Pos.
+  if(!PhId.IsEmpty()){const UStaticMesh* Ref=PhPart?LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Env/PolyHaven/%s/%s/StaticMeshes/%s.%s"),*PhDir,*PhDir,*PhDir,*PhDir)):Mesh;
+   const FBox B=(Ref?Ref:Mesh)->GetBoundingBox();const FVector C=B.GetCenter();Pos+=FRotator(0,Yaw,0).RotateVector(-FVector(C.X*Scale.X,C.Y*Scale.Y,B.Min.Z*Scale.Z));}
   auto A=GetWorld()->SpawnActor<AActor>();
   auto M=NewObject<UStaticMeshComponent>(A);A->SetRootComponent(M);
   M->SetStaticMesh(Mesh);
   // RH_ meshes are downloaded models (CREDITS.md) that keep their own textured materials, except
   // slots named Game<Finish> (GameWood...), which take the game's finish like the Blender props.
-  const bool Own=FString(Name).StartsWith(TEXT("RH_"));
+  const bool Own=FString(Name).StartsWith(TEXT("RH_"))||!PhId.IsEmpty();
   const auto& Slots=Mesh->GetStaticMaterials();
   for(int32 i=0;i<Slots.Num();++i){
    const FString Slot=Slots[i].MaterialSlotName.ToString();
@@ -579,8 +588,9 @@ void AShopPawn::BeginPlay(){
  {
  const double HY=HouseY;
  auto V=[HY](double X,double Y,double Z){return FVector(X,HY+Y,Z);};
- auto PaperG=Surface(TEXT("Wallpaper"),{.95,.85,.7},170),PaperU=Surface(TEXT("Wallpaper"),{.7,.78,.95},170);
+ auto PaperG=Surface(TEXT("Wallpaper"),{.95,.85,.7},170),PaperU=Surface(TEXT("WornPlaster"),{.82,.8,.76},240);
  auto HPlaster=Surface(TEXT("Plaster"),{.85,.83,.79},300),Boards=Surface(TEXT("FloorBoards"),{1,1,1},260);
+ auto BedFloor=Surface(TEXT("DarkPlanks"),{.85,.8,.75},200,.9f);
  auto Rug=Surface(TEXT("Carpet"),{1.3,.75,.6},200),HTiles=Surface(TEXT("Tiles"),{.9,.95,.95},110,.7f);
  auto Cellar=Surface(TEXT("Concrete"),{.39,.45,.46},300,.38f),CellarWall=Surface(TEXT("Brick"),{.44,.42,.36},110,.72f);
  // A wall from (X0,Y0) to (X1,Y1) in local coordinates, 20 thick, H tall from Z.
@@ -619,7 +629,7 @@ void AShopPawn::BeginPlay(){
   Slab(-850,290,-600,600,Top,10,M);Slab(290,850,-100,600,Top,10,M);Slab(290,850,-600,-300,Top,10,M);
  }
  Slab(-850,850,-600,600,680,20,HPlaster);
- Slab(200,850,100,600,340.6,.6,Rug);Slab(-300,200,100,600,340.6,.6,Rug);Slab(-850,-300,100,600,340.6,.6,HTiles);
+ Slab(200,850,100,600,340.6,.6,BedFloor);Slab(-300,200,100,600,340.6,.6,Rug);Slab(-850,-300,100,600,340.6,.6,HTiles);
  // Ground floor walls.
  WallX(-600,-850,850,0,PaperG,{});WallX(600,-850,850,0,PaperG,{});WallY(-850,-600,600,0,PaperG,{});WallY(850,-600,600,0,PaperG,{});
  WallX(100,-850,850,0,PaperG,{-575,-50,525});WallX(-100,-850,0,0,PaperG,{-625,-200});
@@ -712,9 +722,10 @@ void AShopPawn::BeginPlay(){
  Put(TEXT("SM_Door"),V(838,0,0),180);
  // Windows onto the night street: the sash frame stands proud of the wall face, the pane shows the street.
  UMaterialInterface* NightPane=Picture(StreetArt,.05f);
+ UMaterialInterface* NightPaneUp=Paint({.004,.006,.012},.12f); // upstairs panes sit next to the moonlight, so they start darker
  auto Window=[&](double X,double Y,double Z,float Yaw){
   const FVector In=FRotator(0,Yaw,0).Vector();
-  if(AActor* A=Prop(TEXT("SM_Window"),V(X,Y,Z)+In*6,Yaw,{1,1.35f,.85f},true,{{TEXT("Glass"),NightPane}}))HouseActors.Add(A);
+  if(AActor* A=Prop(TEXT("SM_Window"),V(X,Y,Z)+In*6,Yaw,{1,1.35f,.85f},true,{{TEXT("Glass"),Z>300?NightPaneUp:NightPane}}))HouseActors.Add(A);
  };
  Window(700,590,38,-90);Window(-80,-590,38,90);Window(700,590,378,-90);Window(-575,590,378,-90);Window(-425,-590,378,90);Window(-840,350,38,0);
  // Furniture, ground floor.
@@ -758,7 +769,20 @@ void AShopPawn::BeginPlay(){
  auto Shelf=[&](FVector At,float Yaw,FVector Old){if(!Put(TEXT("RH_Bookcase"),At,Yaw))Put(TEXT("SM_Bookshelf"),Old,Yaw);};
  Put(TEXT("SM_Desk"),V(-200,-560,0),90);Shelf(V(-360,-350,0),0,V(-385,-350,0));Put(TEXT("SM_Chair"),V(-200,-480,0),-90);
  // Upper floor.
- Put(TEXT("SM_Bed"),V(720,400,340),180);Put(TEXT("SM_Wardrobe"),V(240,450,340),0);Put(TEXT("SM_Desk"),V(450,560,340),-90);
+ // Main bedroom: Poly Haven furniture (CC0), a moonlit window and a low bedside lamp.
+ Put(TEXT("PH_GothicBed_01"),V(715,380,340),90);Put(TEXT("PH_painted_wooden_nightstand"),V(800,500,340),180);Put(TEXT("PH_alarm_clock_01"),V(786,486,401.6),135);
+ Put(TEXT("PH_Rockingchair_01"),V(300,560,340),-120);Put(TEXT("PH_ornate_mirror_01"),V(838,250,440),90);Put(TEXT("PH_vintage_oil_lamp"),V(812,510,401.6),0);
+ Lamp(V(690,540,560),FLinearColor(.45,.6,1.f),1800,900);Lamp(V(780,490,455),FLinearColor(1,.62,.3),260,420);
+ Lamp(V(480,330,480),FLinearColor(.5,.6,.85),220,700)->SetCastShadows(false); // a faint cool fill so the far corners are not pure black
+ // Clutter on the floor, so the room feels lived in and left.
+ Put(TEXT("PH_wooden_bookshelf_worn"),V(241,240,340),-90);Put(TEXT("PH_GothicCommode_01"),V(720,141,340),0);
+ for(const TCHAR* Part:{TEXT("PH_GothicCommode_01+GothicCommode_01_door01"),TEXT("PH_GothicCommode_01+GothicCommode_01_door02"),TEXT("PH_GothicCommode_01+GothicCommode_01_door03")})Put(Part,V(720,141,340),0);
+ Put(TEXT("PH_vintage_radio_transceiver"),V(720,141,461.3),10);
+ Put(TEXT("PH_hanging_picture_frame_03"),V(480,588,470),180);Put(TEXT("PH_desk_lamp_arm_01"),V(450,560,417),-60);Put(TEXT("PH_antique_ceramic_vase_01"),V(240,330,340),0);
+ Put(TEXT("PH_wooden_bowl_01"),V(560,300,340),30);Put(TEXT("PH_can_rusted"),V(380,200,340),0);Put(TEXT("PH_jug_01"),V(300,330,340),0);
+ Put(TEXT("PH_book_encyclopedia_set_01/book_encyclopedia_set_01_book03"),V(800,215,340),25);Put(TEXT("PH_book_encyclopedia_set_01/book_encyclopedia_set_01_book04"),V(790,250,340),-40);
+ Put(TEXT("PH_throw_pillows_01/throw_pillows_01_pillow01"),V(700,330,372),-30);
+ Put(TEXT("SM_Wardrobe"),V(240,450,340),0);Put(TEXT("SM_Desk"),V(450,560,340),-90);
  Put(TEXT("SM_Bed"),V(-180,480,340),0,{.85f,.9f,1});Put(TEXT("SM_Wardrobe"),V(170,250,340),180);Shelf(V(-50,560,340),-90,V(-50,585,340));
  Put(TEXT("SM_Bath"),V(-575,560,340),0);Put(TEXT("SM_Basin"),V(-840,300,340),0);
  Put(TEXT("SM_Desk"),V(-425,-560,340),90);Shelf(V(-810,-350,340),0,V(-835,-350,340));Put(TEXT("SM_Crate"),V(-150,-500,340),20);
@@ -799,11 +823,21 @@ void AShopPawn::BeginPlay(){
 void AShopPawn::Save(const FString& Slot){
  State->Position=GetActorLocation();
  Message=UGameplayStatics::SaveGameToSlot(State,SlotPrefix+Slot,0)?TEXT("Saved"):TEXT("Save failed"); Notice=2;
+ if(State->House)LogTimes(*Slot);
 }
 void AShopPawn::Load(const FString& Slot){
  auto S=Cast<UShopSave>(UGameplayStatics::LoadGameFromSlot(SlotPrefix+Slot,0));
  if(!S){Message=TEXT("Slot unavailable"); Notice=2;return;}
+ // A retry after a death keeps the play clock running: the time spent dying counts as play.
+ const bool Retry=Panel==5&&State&&State->House;
+ const float KeepTotal=Retry?State->PlayTime:0.f;
+ const TArray<float> KeepChapters=Retry?State->ChapterTimes:TArray<float>();
  State=S; Panel=Dial=0; Timer=0; DeathReason.Empty(); DeathDelay=0;
+ if(Retry&&S->House){
+  S->PlayTime=FMath::Max(S->PlayTime,KeepTotal);
+  while(S->ChapterTimes.Num()<KeepChapters.Num())S->ChapterTimes.Add(0.f);
+  for(int32 i=0;i<KeepChapters.Num();++i)S->ChapterTimes[i]=FMath::Max(S->ChapterTimes[i],KeepChapters[i]);
+ }
  // A retry replays the library hunt from the photograph.
  if(Hunt||Hidden){SetActorEnableCollision(true);GetCharacterMovement()->SetMovementMode(MOVE_Walking);}
  EndHunt(false);LibScareDone=false;
@@ -935,6 +969,7 @@ void AShopPawn::Tick(float Dt){
  TickScare(Dt);
  MixHouse();
  if(Panel==10)return; // dying: the scare plays, then the death screen
+ if(State->House&&ShopRules::CountsAsPlay(Panel))TrackTime(Dt); // play timer: real play only
  auto Hit=[C](FKey K){return C->WasInputKeyJustPressed(K);};
  bool Use=Hit(EKeys::E)||Hit(EKeys::Gamepad_FaceButton_Bottom)||Hit(EKeys::Enter);
  bool Back=Hit(EKeys::Escape)||Hit(EKeys::Gamepad_FaceButton_Right);
@@ -1418,7 +1453,7 @@ void AShopHUD::DrawHUD(){
   // Third-party model credits. Keep in step with CREDITS.md.
   Label(TEXT("3D models via RenderHub:   Old TV Set Type 1 by MMr3dLab     Old Telephone X1 by chhatrashal"),0,292,.5f,Paper);
   Label(TEXT("Props Old Dirty Chair by MC3D57     Industrial Pipes Asset Pack by MagicCGIStudios"),0,316,.5f,Paper);
-  Label(TEXT("Via Fab:   Old Furniture Pack by BB Arts (CC BY 4.0)     Abandoned Old Horror Mansion Hotel by karaman"),0,340,.5f,Paper);
+  Label(TEXT("Via Fab:   Old Furniture Pack by BB Arts (CC BY 4.0)     Abandoned Old Horror Mansion Hotel by karaman     Props and textures: Poly Haven artists (CC0)"),0,340,.5f,Paper);
   Label(TEXT("German Shepherd 3D Dog Model by RetroStyle Games     Realistic 3D Child Character by NoEdge     Zombie Number 10 by Tony Flanagan (CC BY 4.0)"),0,364,.5f,Paper);
   if(P->Notice>0)Label(P->Message,0,175,.85f,Accent);
   return;
@@ -1463,6 +1498,7 @@ void AShopHUD::DrawHUD(){
    if(P->State->Chapter==3){
     Center(TEXT("END OF CHAPTER THREE"),H*.4f,1.4f,Paper);
    }else Center(TEXT("The drawer is shut. The phone rings four times, and stops.\n\nEND OF CHAPTER ONE"),H*.4f,1.4f,Paper);
+   Center(P->TimeLine(),H*.5f,1.f,FLinearColor(.75f,.72f,.65f));
    if(P->State->Chapter==1)Center(TEXT("N / Y   Continue into chapter two"),H*.57f,1.f,Paper);
    Center(TEXT("NON-CANONICAL PROTOTYPE        Enter / A   Menu"),H*.7f,1.f,FLinearColor(.6f,.58f,.52f));
    return;
@@ -1525,7 +1561,7 @@ void AShopHUD::DrawHUD(){
   if(P->State->Receipt)T+=TEXT("\nIn your pocket, the receipt. Tomorrow's date. Your handwriting.");
   T+=TEXT("\nHome again. The apartment is exactly as you left it, except the photograph is on your pillow.");
   T+=TEXT("\n\nENDING  /  NON-CANONICAL PROTOTYPE      Enter / A   Menu");break;
- case 8:T=TEXT("PAUSED\n\nEnter / A   Resume     S / Y   Settings     M / X   Save and quit to menu");break;
+ case 8:T=TEXT("PAUSED\n\nEnter / A   Resume     S / Y   Settings     M / X   Save and quit to menu");if(P->State->House)T+=TEXT("\n\n")+P->TimeLine();break;
  case 9:T=P->Inspecting==1
   ?TEXT("PHOTOGRAPH\nA kitchen you have never stood in. Pans in the sink, a towel on the oven door.\nOn the back, in blue marker: 41.\n\nE / Enter   Put it away")
   :TEXT("CRUMPLED RECEIPT\nOne bottle of milk, 4:06. The date is tomorrow's.\nThe signature is yours.\n\nE / Enter   Put it away");break;
@@ -1549,4 +1585,27 @@ void AShopHUD::DrawHUD(){
  // A small aiming dot for first-person interaction.
  if(!P->Panel&&P->CardTime<=0)DrawRect(FLinearColor(.93f,.85f,.7f,.55f),W*.5f-2*S,H*.5f-2*S,4*S,4*S);
  Flash();
+}
+
+// ---- Developer prop gallery (console commands) ------------------------------------------------------------------
+// Show_Props.bat drives these in Play In Editor to photograph the imported Poly Haven furniture lit by the real game renderer.
+void AShopPawn::GalleryAdd(const FString& MeshPath,float X,float Y,float Z,float Yaw,float Scale){
+ UStaticMesh* PropMesh=LoadObject<UStaticMesh>(nullptr,*MeshPath);
+ if(!PropMesh){UE_LOG(LogTemp,Warning,TEXT("HSII gallery: %s missing"),*MeshPath);return;}
+ auto A=GetWorld()->SpawnActor<AActor>();
+ auto M=NewObject<UStaticMeshComponent>(A);A->SetRootComponent(M);
+ M->SetStaticMesh(PropMesh);M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+ M->SetRelativeLocationAndRotation(FVector(X,Y,Z),FRotator(0,Yaw,0));M->SetRelativeScale3D(FVector(Scale));M->RegisterComponent();
+}
+void AShopPawn::GalleryLight(float X,float Y,float Z,float Intensity,float Radius){
+ auto A=GetWorld()->SpawnActor<AActor>();
+ auto L=NewObject<UPointLightComponent>(A);A->SetRootComponent(L);
+ L->SetWorldLocation(FVector(X,Y,Z));L->SetLightColor(FLinearColor(1.f,.93f,.82f));L->SetIntensity(Intensity);L->SetAttenuationRadius(Radius);
+ L->SetCastShadows(false);L->RegisterComponent();
+}
+void AShopPawn::GalleryLook(float X,float Y,float Z,float Pitch,float Yaw){
+ Panel=0;
+ GetCharacterMovement()->SetMovementMode(MOVE_Flying);GetCharacterMovement()->Velocity=FVector::ZeroVector;
+ SetActorLocation(FVector(X,Y,Z),false,nullptr,ETeleportType::TeleportPhysics);
+ if(auto PC=Cast<APlayerController>(GetController()))PC->SetControlRotation(FRotator(Pitch,Yaw,0));
 }

@@ -1,3 +1,4 @@
+#include <initializer_list>
 #include "../Source/HSII/ShopRules.h"
 int main(){
  for(int s=0;s<=3;++s)for(int d=0;d<10;++d)
@@ -43,5 +44,13 @@ int main(){
  if(!CanOverload(25)||CanOverload(24)||Overload(30)!=5.f||Overload(10)!=0.f)return 26;
  if(!HuntStarts(19,120)||HuntStarts(21,500)||HuntStarts(5,60))return 27;
  if(!(GhostSpeed(true)>240&&GhostSpeed(true)<445&&GhostSpeed(false)<240))return 28;
+ // Chapter one: locks, drawer code, play clock.
+ if(LocksDone(0)||LocksDone(3)||LocksDone(6)||!LocksDone(7)||!LocksDone(15))return 29;
+ if(!DrawerOpens(406)||DrawerOpens(460)||DrawerOpens(0)||DrawerOpens(640))return 30;
+ if(ItemDigit(2)*100+ItemDigit(0)*10+ItemDigit(1)!=DrawerCode)return 31;
+ if(ItemDigit(0)*100+ItemDigit(1)*10+ItemDigit(2)==DrawerCode)return 32;
+ if(!CountsAsPlay(0)||!CountsAsPlay(9)||!CountsAsPlay(11))return 33;
+ for(int p:{1,2,3,5,6,7,8,10})if(CountsAsPlay(p))return 34;
+ if(!(FirstHuntDelay>0&&FirstRings==4))return 35;
  return 0;
 }

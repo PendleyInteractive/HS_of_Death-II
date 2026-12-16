@@ -96,7 +96,8 @@ public:
     Check(P->RoomAt(P->GetActorLocation())==10,TEXT("Wakes in the bedroom"));
     P->DirectorOn=false;Mark=P->State->Sanity;Next+=2.f;break;
    case 3:
-    Check(P->State->Sanity<Mark,TEXT("Sanity drains in the dark"));Shot();
+    Check(P->State->Sanity<Mark,TEXT("Sanity drains in the dark"));
+    Check(P->State->PlayTime>0.f&&P->State->ChapterTimes.Num()==1&&P->State->ChapterTimes[0]>0.f,TEXT("Play timer runs while playing"));Shot();
     Tap(EKeys::F);Next+=.4f;break;
    case 4: Check(P->Torch->IsVisible(),TEXT("Flashlight on"));Mark=P->State->Battery;Next+=2.f;break;
    case 5:
@@ -109,16 +110,30 @@ public:
     Check(P->State->Sanity>=Mark,TEXT("Light holds sanity"));Shot();
     StandLook(500,20,P->HDoors[7].Hinge+FVector(0,43,110));Tap(EKeys::E);break;
    case 8: Check(P->HDoors[7].Target==0.f,TEXT("Door closing"));Next+=1.5f;break;
-   case 9:
-    Check(P->HDoors[7].Open<.05f,TEXT("Door closed"));Shot();
-    StandLook(650,-20,P->PhoneAt+FVector(0,0,90));Tap(EKeys::E);break;
+   case 9:{
+    // The phone is silent until the three locks are checked: front door, kitchen window, cellar hatch.
+    struct FL{double X,Y;FVector At;};
+    const FL L[]={{700,0,FVector(820,HY,0)},{-720,350,FVector(-820,HY+350,100)},{720,-300,FVector(820,HY-300,-250)}};
+    if(Sub==0){
+     Check(P->HDoors[7].Open<.05f,TEXT("Door closed"));Shot();
+     StandLook(650,-20,P->PhoneAt+FVector(0,0,90));Tap(EKeys::E);Sub=1;return false;
+    }
+    if(Sub==1){Check(!P->State->Answered&&P->State->Locks==0,TEXT("Phone stays silent until the locks are checked"));Sub=2;return false;}
+    if(Sub<=4){
+     if(Sub>2)Check(P->State->Locks&(1<<(Sub-3)),FString::Printf(TEXT("Lock %d checked"),Sub-3));
+     const FL& K=L[Sub-2];StandLook(K.X,K.Y,K.At);Tap(EKeys::E);++Sub;return false;
+    }
+    Check(P->State->Locks==ShopRules::AllLocks&&!P->State->Answered,TEXT("All three locks checked, phone not yet answered"));
+    Check(P->RingsHeard>=ShopRules::FirstRings,TEXT("Phone rings again"));
+    StandLook(650,-20,P->PhoneAt+FVector(0,0,90));Tap(EKeys::E);Sub=0;break;}
    case 10: Check(P->State->Answered,TEXT("Phone answered"));Next+=1.6f;break;
    case 11:
     if(P->Panel!=0)return false;
     Check(!P->State->Power,TEXT("Fuse trips after the call"));Check(!P->Rooms[10].Lamp->IsVisible(),TEXT("Lights out"));
     StandLook(300,0,FVector(800,HY,150));Shot();break;
    case 12: StandLook(-700,-100,P->FuseAt+FVector(0,0,180));Tap(EKeys::E);break;
-   case 13: Check(P->State->Power&&P->State->FuseReset,TEXT("Fuse reset"));Check(P->RoomLit(10),TEXT("Bedroom light back"));Sub=0;break;
+   case 13: Check(P->State->Power&&P->State->FuseReset,TEXT("Fuse reset"));
+    Check(P->FirstHuntClock>0.f&&P->State->FirstHunt==0,TEXT("First hunt armed by the fuse"));P->FirstHuntClock=-1.f;Check(P->RoomLit(10),TEXT("Bedroom light back"));Sub=0;break;
    case 14:{
     // Five items, each picked up from where a player would stand.
     struct FPick{const TCHAR* Id;double X,Y;};
@@ -157,27 +172,34 @@ public:
     ++Sub;Next+=.5f;return false;}
    case 19:
     // A hunt: sanity low, the director on. Hide in the bedroom wardrobe before it arrives.
-    P->Rooms[3].Flicker=0;P->State->Sanity=10;P->SinceHunt=999;P->DirectorOn=true;
+    P->Rooms[3].Flicker=0;P->State->Sanity=90;P->SinceHunt=0;P->DirectorOn=false;P->FirstHuntClock=.02f;
     StandLook(340,450,P->HideSpots[1].Inside+FVector(0,0,40));break;
-   case 20: Check(P->Haunting,TEXT("Hunt starts below 20 sanity"));Tap(EKeys::E);break;
+   case 20: Check(P->Haunting&&P->State->FirstHunt==1,TEXT("First hunt is scripted, at any sanity"));Tap(EKeys::E);break;
    case 21: Check(P->Hidden&&P->HideIndex==1,TEXT("Hidden in the closet"));Hold(EKeys::RightMouseButton,1.0);break;
    case 22: Check(P->BreathHeld>.5f,TEXT("Holding breath"));Shot();Mark=P->State->Sanity;P->HauntClock=3.f+ShopRules::HuntLength()-.05f;break;
-   case 23: Check(!P->Haunting,TEXT("Hunt ends"));Check(P->State->Sanity>Mark,TEXT("Relief after surviving"));Tap(EKeys::E);break;
+   case 23: Check(!P->Haunting,TEXT("Hunt ends"));Check(P->State->FirstHunt==2,TEXT("First hunt survived"));Check(P->State->Sanity>Mark,TEXT("Relief after surviving"));Tap(EKeys::E);break;
    case 24:
     Check(!P->Hidden,TEXT("Out of the closet"));
     // Caught in the open: the scare, then the death screen.
-    P->State->Sanity=10;P->SinceHunt=999;break;
+    P->State->Sanity=10;P->SinceHunt=999;P->DirectorOn=true;break;
    case 25: Check(P->Haunting,TEXT("Second hunt"));P->HauntClock=3.5f;P->Ghost->SetActorHiddenInGame(false);
     P->Ghost->SetActorLocation(P->GetActorLocation()-FVector(0,0,92)+P->GetActorForwardVector()*40);break;
    case 26: Check(P->Panel==10,TEXT("Caught: scare plays"));Shot();P->DirectorOn=false;break;
-   case 27: if(P->Panel!=5)return false;Shot();Tap(EKeys::Enter);break;
+   case 27: if(P->Panel!=5)return false;Mark=P->State->PlayTime;Shot();Tap(EKeys::Enter);break;
    case 28:
     Check(P->Panel==0&&P->State->House,TEXT("Reloaded from the candle"));
     Check(FMath::IsNearlyEqual(P->State->Sanity,SaveSanity,.5f),TEXT("Sanity restored from the save"));
     Check(FVector::Dist2D(P->GetActorLocation(),P->Candles[0])<200,TEXT("Back at the candle"));
-    P->DirectorOn=false;
-    StandLook(450,430,P->DrawerAt+FVector(0,0,80));Tap(EKeys::E);break;
-   case 29: Check(P->State->Ended,TEXT("Items in the drawer"));Next+=2.8f;break;
+    Check(P->State->PlayTime>=Mark,TEXT("Retry does not rewind the play clock"));
+    Check(P->State->FirstHunt==0&&P->FirstHuntClock>0.f,TEXT("First hunt re-armed after a reload"));P->FirstHuntClock=-1.f;
+    P->DirectorOn=false;Sub=0;
+    StandLook(450,430,P->DrawerAt+FVector(0,0,80));break;
+   case 29:{
+    // Wrong code first (000), then 4-0-6: the digits on the key, the photograph and the card.
+    static const FString Seq=TEXT("EEE++++EE++++++E");
+    if(Sub==3)Check(P->LockCount==0&&!P->State->Ended,TEXT("Wrong drawer code rejected"));
+    if(Sub<Seq.Len()){Tap(Seq[Sub++]==TEXT('+')?EKeys::Up:EKeys::E);return false;}
+    Check(P->State->Ended&&P->State->DrawerOpen,TEXT("Items in the drawer: 4-0-6 opens the lock"));Next+=2.8f;break;}
    case 30: if(P->Panel==0)return false;Check(P->Panel==6,TEXT("End of chapter"));Shot();Tap(EKeys::N);break;
    case 31:
     Check(P->State->Chapter==2&&P->AreaOf(P->GetActorLocation())==4,TEXT("Second chapter in house"));

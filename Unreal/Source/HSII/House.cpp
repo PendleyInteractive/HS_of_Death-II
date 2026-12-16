@@ -12,6 +12,9 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
 
 int32 AShopPawn::RoomAt(const FVector& P) const{
  for(int32 i=0;i<Rooms.Num();++i)
@@ -31,6 +34,7 @@ void AShopPawn::StartHouse(){
  State->Chapter=1;State->MemoryStep=0;
  State->House=true;State->Sanity=100;State->Battery=100;State->Pills=0;State->Power=true;
  State->Answered=State->FuseReset=State->Ended=false;State->Taken.Reset();State->LightsOn=0;State->DeadBulbs=0;
+ State->Locks=State->FirstHunt=0;State->DrawerOpen=false;State->PlayTime=0;State->ChapterTimes.Reset();RingsHeard=0;
  // 4:06. You wake in the bedroom upstairs. The phone is ringing in the hall below.
  State->Position=FVector(650,HouseY+250,432);State->Yaw=-120;
  DirectorClock=35;SinceHunt=999;LungeCooldown=60;RingClock=1;FuseClock=EndClock=0;Events=0;LastEvent=-1;
@@ -42,6 +46,9 @@ void AShopPawn::StartHouse(){
 void AShopPawn::ApplyHouse(){
  // Bring the world in line with the save: lights, items, no hunt in progress, the player out of hiding.
  LockDigits=LockCount=Wheel=0;
+ // A hunt cut short by a death or a reload is not survived: the first one comes again, a little sooner.
+ if(State->FirstHunt==1)State->FirstHunt=0;
+ FirstHuntClock=(State->Chapter==1&&State->FuseReset&&State->FirstHunt==0)?12.f:-1.f;
  if(Haunting)EndHaunt(false);
  if(HideIndex>=0)Hide(-1);
  for(int32 i=0;i<Rooms.Num();++i)if(Rooms[i].Lamp)Rooms[i].Lamp->SetVisibility(RoomLit(i));
@@ -53,19 +60,31 @@ void AShopPawn::ApplyHouse(){
 }
 
 FString AShopPawn::Journal() const{
- if(State->Chapter==2)return TEXT("II   /   THE TABLES\nCount cups in the kitchen, books and loose sheets on the dining table.\nEnter those counts in order at the front door. Find the school on the street.");
- if(State->Chapter==3)return TEXT("III   /   THE ECHO\nRead the photograph at the back of the library.\nReverse the order of the three sounds. Repeat them in the store.");
+ if(State->Chapter==2)return FString(TEXT("II   /   THE TABLES\nCount cups in the kitchen, books and loose sheets on the dining table.\nEnter those counts in order at the front door. Find the school on the street."))+TEXT("\n\n")+TimeLine();
+ if(State->Chapter==3)return FString(TEXT("III   /   THE ECHO\nRead the photograph at the back of the library.\nReverse the order of the three sounds. Repeat them in the store."))+TEXT("\n\n")+TimeLine();
  FString T=TEXT("JOURNAL");
- if(!State->Answered)T+=TEXT("\n-  4:06. The phone is ringing downstairs. Nobody else is home.");
+ if(!State->Answered&&!ShopRules::LocksDone(State->Locks)){
+  T+=TEXT("\n-  4:06. The phone rang four times and stopped. Nothing since. Nobody else is home.");
+  T+=TEXT("\n-  I will not sleep until I have checked the locks:");
+  T+=FString::Printf(TEXT("\n     %s  the front door"),State->Locks&1?TEXT("[x]"):TEXT("[  ]"));
+  T+=FString::Printf(TEXT("\n     %s  the kitchen window"),State->Locks&2?TEXT("[x]"):TEXT("[  ]"));
+  T+=FString::Printf(TEXT("\n     %s  the cellar hatch, in the basement"),State->Locks&4?TEXT("[x]"):TEXT("[  ]"));
+ }
+ else if(!State->Answered)T+=TEXT("\n-  Three locks, three checks. Now the phone is ringing again.");
  else if(!State->FuseReset)T+=TEXT("\n-  The power went the moment I put the phone down. The fuse box is in the basement.");
  else if(!State->Ended){
+  if(State->FirstHunt<2)T+=TEXT("\n-  The power is back, and something in the house noticed. If it comes: hide, and hold my breath.");
   T+=TEXT("\n-  The voice wants three things in the bedroom drawer:");
+  int32 Got=0;
   for(const TCHAR* Id:{TEXT("photo"),TEXT("card"),TEXT("key")}){
    const FHouseItem* I=Items.FindByPredicate([Id](const FHouseItem& X){return X.Id==Id;});
-   if(I)T+=FString::Printf(TEXT("\n     %s  the %s"),State->Taken.Contains(Id)?TEXT("[x]"):TEXT("[  ]"),*I->Name);
+   const bool Has=State->Taken.Contains(Id);Got+=Has;
+   if(I)T+=FString::Printf(TEXT("\n     %s  the %s"),Has?TEXT("[x]"):TEXT("[  ]"),*I->Name);
   }
+  if(Got==3)T+=TEXT("\n-  Each of them carries one digit. The drawer has a three-digit lock. The phone said 4:06; the digits go in that order.");
  }
  T+=FString::Printf(TEXT("\n\nPills  %d        Phone  %d%%"),State->Pills,FMath::RoundToInt(State->Battery));
+ T+=TEXT("\n")+TimeLine();
  T+=TEXT("\nQ / LB   take pills        F / Y   flashlight (hold: overload)        E / A   use");
  T+=TEXT("\nCandles are the only safe places. Rest by one to save.");
  return T;
@@ -183,7 +202,37 @@ void AShopPawn::StartHaunt(){
 void AShopPawn::EndHaunt(bool Survived){
  Haunting=false;Chasing=false;SinceHunt=0;
  if(Ghost){Ghost->SetActorHiddenInGame(true);Ghost->SetActorLocation(FVector(0,HouseY,-5000));}
- if(Survived&&State){State->Sanity=FMath::Min(100.f,State->Sanity+15);Message=TEXT("It's gone. For now.");Notice=3;}
+ if(Survived&&State){
+  State->Sanity=FMath::Min(100.f,State->Sanity+15);Message=TEXT("It's gone. For now.");Notice=3;
+  if(State->FirstHunt==1){State->FirstHunt=2;Message=TEXT("It's gone. For now. Whatever it was, it knows the house better than you do.");Notice=5;}
+ }
+}
+
+// Play timer: real play only (see ShopRules::CountsAsPlay). Per chapter and in total, saved with the game.
+void AShopPawn::TrackTime(float Dt){
+ if(!State)return;
+ State->PlayTime+=Dt;
+ const int32 Index=FMath::Max(0,State->Chapter-1);
+ while(State->ChapterTimes.Num()<=Index)State->ChapterTimes.Add(0.f);
+ State->ChapterTimes[Index]+=Dt;
+}
+FString AShopPawn::Clock(float Seconds){
+ const int32 T=FMath::Max(0,FMath::FloorToInt(Seconds));
+ return FString::Printf(TEXT("%d:%02d:%02d"),T/3600,T/60%60,T%60);
+}
+FString AShopPawn::TimeLine() const{
+ const int32 Index=FMath::Max(0,State->Chapter-1);
+ const float Here=State->ChapterTimes.IsValidIndex(Index)?State->ChapterTimes[Index]:0.f;
+ return FString::Printf(TEXT("Play time  %s     this chapter  %s"),*Clock(State->PlayTime),*Clock(Here));
+}
+// One line per save and chapter end, so a playtester's times are on disk without anyone writing them down.
+// Skipped for the automated tests, which use a slot prefix.
+void AShopPawn::LogTimes(const TCHAR* Why) const{
+ if(!State||!SlotPrefix.IsEmpty())return;
+ FString Chapters;
+ for(int32 i=0;i<State->ChapterTimes.Num();++i)Chapters+=FString::Printf(TEXT("  ch%d %s"),i+1,*Clock(State->ChapterTimes[i]));
+ const FString Line=FString::Printf(TEXT("%s  %-12s total %s%s\n"),*FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M:%S")),Why,*Clock(State->PlayTime),*Chapters);
+ FFileHelper::SaveStringToFile(Line,*(FPaths::ProjectSavedDir()/TEXT("PlayTimes.log")),FFileHelper::EEncodingOptions::AutoDetect,&IFileManager::Get(),FILEWRITE_Append);
 }
 
 void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
@@ -243,9 +292,23 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  }
 
  // The landline rings until it is answered.
- if(!State->Answered){RingClock-=Dt;if(RingClock<=0){Cue(TEXT("cellphone_ring"),PhoneAt+FVector(0,0,90));RingClock=4.f;}}
+ // 4:06: four rings, then silence. It rings again only after the three locks have been checked.
+ if(!State->Answered&&(ShopRules::LocksDone(State->Locks)||RingsHeard<ShopRules::FirstRings)){
+  RingClock-=Dt;
+  if(RingClock<=0){
+   Cue(TEXT("cellphone_ring"),PhoneAt+FVector(0,0,90));RingClock=4.f;
+   if(++RingsHeard==ShopRules::FirstRings&&!ShopRules::LocksDone(State->Locks)){
+    Message=TEXT("It stops. Four rings, and then nothing. Check the locks.");Notice=5;
+   }
+  }
+ }
+ // The first hunt: scripted, a short while after the lights come back.
+ if(FirstHuntClock>0&&!Haunting&&!Hidden&&State->FuseReset&&State->FirstHunt==0){
+  FirstHuntClock-=Dt;
+  if(FirstHuntClock<=0){State->FirstHunt=1;StartHaunt();}
+ }
  if(FuseClock>0){FuseClock-=Dt;if(FuseClock<=0){DirectorEvent(6);Message=TEXT("Everything goes dark. The fuse box is in the basement.");Notice=5;}}
- if(EndClock>0){EndClock-=Dt;if(EndClock<=0){Scare();Panel=6;return;}}
+ if(EndClock>0){EndClock-=Dt;if(EndClock<=0){Scare();Panel=6;LogTimes(TEXT("chapter end"));return;}}
 
  // Pills.
  if(Hit(EKeys::Q)||Hit(EKeys::Gamepad_LeftShoulder)){
@@ -267,30 +330,68 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
     State->Taken.Add(I.Id);if(I.Actor)I.Actor->SetActorHiddenInGame(true);
     if(I.Kind==0){++State->Pills;Message=TEXT("Pills. Q to take them.");}
     else if(I.Kind==1){State->Battery=FMath::Min(100.f,State->Battery+40.f);Message=TEXT("You clip the battery pack to the phone.");}
-    else Message=FString::Printf(TEXT("The %s. It is warm, as if someone has been holding it."),*I.Name);
+    else{
+     const int32 N=I.Id==TEXT("photo")?0:I.Id==TEXT("card")?1:2;
+     static const TCHAR* Where[]={TEXT("a pencil digit in the white border"),TEXT("a digit stamped in the corner"),TEXT("a digit punched into the tag")};
+     Message=FString::Printf(TEXT("The %s. It is warm, as if someone has been holding it. There is %s: %d."),*I.Name,Where[N],ShopRules::ItemDigit(N));
+    }
     Notice=2.5f;Cue(TEXT("click"),I.Pos);
    }
   }
-  if(!State->Answered&&Near(PhoneAt,150)&&Offer(TEXT("E  answer the phone"))){
+  // The three locks, before the phone will ring again. Each check costs a little nerve and the house answers.
+  struct FLock{int32 Bit;FVector At;const TCHAR* Name;const TCHAR* Result;int32 Event;};
+  static const FLock Locks[]={
+   {1,FVector(820,HouseY,0),TEXT("front door"),TEXT("The front door. Bolted, chain on, exactly as I left it. Somewhere above me, a floorboard."),1},
+   {2,FVector(-820,HouseY+350,100),TEXT("kitchen window"),TEXT("The kitchen window latch is down. The glass is cold. Something knocks on the other side, once."),0},
+   {4,FVector(820,HouseY-300,-250),TEXT("cellar hatch"),TEXT("The cellar hatch is padlocked from the inside. Upstairs, the phone starts to ring again."),4}};
+  if(!ShopRules::LocksDone(State->Locks)&&!State->Answered)
+   for(const FLock& L:Locks){
+    if(Done||State->Locks&L.Bit||!Near(L.At,125)||Facing(L.At)<.35f)continue;
+    if(Offer(FString::Printf(TEXT("E  check the %s"),L.Name))){
+     State->Locks|=L.Bit;Cue(TEXT("click"),L.At);
+     DirectorEvent(L.Event);Message=L.Result;Notice=5;
+     if(ShopRules::LocksDone(State->Locks)){RingClock=2.5f;RingsHeard=ShopRules::FirstRings;}
+    }
+   }
+  if(!State->Answered&&Near(PhoneAt,150)&&!ShopRules::LocksDone(State->Locks))Offer(TEXT("The phone has been silent since 4:06. Check the locks first."));
+  if(!State->Answered&&Near(PhoneAt,150)&&ShopRules::LocksDone(State->Locks)&&Offer(TEXT("E  answer the phone"))){
    State->Answered=true;FuseClock=1.2f;
    if(!PlayScene(TEXT("hs2_frame"))){Message=TEXT("4:06. Four rings, then a voice you almost know: \"Three things, in the drawer upstairs.\"");Notice=6;}
    return;
   }
   if(!State->Power&&Near(FuseAt,150)&&Offer(TEXT("E  reset the fuse"))){
    State->Power=true;Cue(TEXT("thud_01"),FuseAt+FVector(0,0,180),1.2f);
-   if(!State->FuseReset){State->FuseReset=true;Message=TEXT("The house hums back to life. The photograph, the blue card, the meter key. The drawer upstairs.");Notice=6;}
+   if(!State->FuseReset){
+    State->FuseReset=true;FirstHuntClock=ShopRules::FirstHuntDelay;
+    Message=TEXT("The house hums back to life. The photograph, the blue card, the meter key. The drawer upstairs. Something heard the fuse.");Notice=6;
+   }
    else{Message=TEXT("The lights come back.");Notice=2;}
   }
   if(State->FuseReset&&!State->Ended&&Near(DrawerAt,140)){
    const bool All=State->Taken.Contains(TEXT("photo"))&&State->Taken.Contains(TEXT("card"))&&State->Taken.Contains(TEXT("key"));
    if(!All)Offer(TEXT("The drawer is empty. It is waiting for three things."));
-   else if(Offer(TEXT("E  put them in the drawer"))){
-    State->Ended=true;EndClock=2.5f;Cue(TEXT("cellphone_ring"),PhoneAt+FVector(0,0,90));
-    Message=TEXT("You close the drawer. Downstairs, the phone starts to ring again.");Notice=4;
-    PlayScene(TEXT("s_drawer"));
-    return;
+   else{
+    // A three-digit lock. Up / Down turns the wheel, E sets a digit. The digits are on the things themselves.
+    if(Hit(EKeys::Up)||Hit(EKeys::Gamepad_DPad_Up))Wheel=(Wheel+1)%10;
+    if(Hit(EKeys::Down)||Hit(EKeys::Gamepad_DPad_Down))Wheel=(Wheel+9)%10;
+    const FString Set=LockCount?FString::FromInt(LockDigits):FString();
+    if(Offer(FString::Printf(TEXT("The drawer is locked.   %s[%d]\nUp / Down   turn the wheel        E  set the digit"),*Set,Wheel))){
+     LockDigits=LockDigits*10+Wheel;Wheel=0;LockCount++;Cue(TEXT("clock_tick_tock_01"),DrawerAt);
+     if(LockCount>=3){
+      const int32 Code=LockDigits;LockDigits=LockCount=0;
+      if(ShopRules::DrawerOpens(Code)){
+       State->DrawerOpen=State->Ended=true;EndClock=2.5f;Cue(TEXT("cellphone_ring"),PhoneAt+FVector(0,0,90));
+       Message=TEXT("The lock opens. You put them in the drawer and close it. Downstairs, the phone starts to ring again.");Notice=4;
+       PlayScene(TEXT("s_drawer"));
+       return;
+      }
+      Message=TEXT("The lock snaps shut. Wrong order. The phone said 4:06.");Notice=3;Cue(TEXT("door_close"),DrawerAt);
+      State->Sanity=FMath::Max(0.f,State->Sanity-8);
+     }
+    }
    }
   }
+  if(!Near(DrawerAt,200)&&(LockCount||Wheel)&&State->Chapter==1)LockDigits=LockCount=Wheel=0;
   for(const FVector& Candle:Candles)if(Near(Candle,150)&&Offer(TEXT("E  rest by the candle (save)"))){
    State->Yaw=C->GetControlRotation().Yaw;Save(TEXT("HSII_auto"));Message=TEXT("Saved. The flame steadies your breathing.");Notice=2.5f;
   }
@@ -485,7 +586,7 @@ void AShopPawn::TickMemory(APlayerController* C,bool Use){
  }else if(Zone==3){
   HousePrompt=TEXT("Find the keeper. Remember the photograph in reverse.");
   if(Near(100,460)&&EnterCode(413,TEXT("Reverse the photograph's sequence"))){
-   Cue(TEXT("clock_chime"),Me);Panel=6;
+   Cue(TEXT("clock_chime"),Me);Panel=6;LogTimes(TEXT("chapter end"));
   }
  }
 }

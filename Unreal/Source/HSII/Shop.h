@@ -38,6 +38,13 @@ public:
  UPROPERTY() int32 LightsOn=0;
  UPROPERTY() int32 DeadBulbs=0;
  UPROPERTY() float Yaw=0.f;
+ // Chapter one: locks checked (bitmask), the first hunt (0 not yet, 1 coming, 2 survived), the drawer lock.
+ UPROPERTY() int32 Locks=0;
+ UPROPERTY() int32 FirstHunt=0;
+ UPROPERTY() bool DrawerOpen=false;
+ // Play timer for playtests: seconds of real play, in total and per chapter (index = chapter - 1). Saved with the game.
+ UPROPERTY() float PlayTime=0.f;
+ UPROPERTY() TArray<float> ChapterTimes;
 };
 // Player options persist separately from story checkpoints.
 UCLASS()
@@ -61,6 +68,10 @@ class AShopPawn : public ACharacter {
  GENERATED_BODY()
 public:
  AShopPawn();
+ // Developer prop gallery (console): Gallery<Add|Light|Look>, used by Show_Props to photograph imported furniture in the real renderer.
+ UFUNCTION(Exec) void GalleryAdd(const FString& MeshPath,float X,float Y,float Z,float Yaw,float Scale=1.f);
+ UFUNCTION(Exec) void GalleryLight(float X,float Y,float Z,float Intensity,float Radius);
+ UFUNCTION(Exec) void GalleryLook(float X,float Y,float Z,float Pitch,float Yaw);
  virtual void Tick(float Dt) override;
  virtual void BeginPlay() override;
  UPROPERTY() TObjectPtr<UShopSave> State;
@@ -191,6 +202,14 @@ public:
  void Hide(int32 Index);
  FString Journal() const;
  FString HousePrompt;
+ // Chapter one stages (not saved: a reload replays the rings and re-arms the first hunt).
+ int32 RingsHeard=0;
+ float FirstHuntClock=-1.f;
+ // Play timer.
+ void TrackTime(float Dt);
+ void LogTimes(const TCHAR* Why) const;
+ static FString Clock(float Seconds);
+ FString TimeLine() const;
 };
 UCLASS()
 class AShopHUD : public AHUD {

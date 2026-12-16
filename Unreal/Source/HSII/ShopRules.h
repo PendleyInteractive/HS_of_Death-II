@@ -47,4 +47,21 @@ constexpr bool HuntStarts(float s,float sinceLast){return s<20.f&&sinceLast>=120
 constexpr float HuntLength(){return 25.f;}
 // The thing in the house drifts slower than a walk while searching, faster than a walk when it has you.
 constexpr float GhostSpeed(bool chasing){return chasing?300.f:110.f;}
+
+// CHAPTER ONE: THE RINGS.
+// 4:06. The phone rings four times and stops. It rings again only once all three locks have been checked
+// (front door 1, kitchen window 2, cellar hatch 4).
+constexpr int FirstRings=4;
+constexpr int AllLocks=7;
+constexpr bool LocksDone(int mask){return (mask&AllLocks)==AllLocks;}
+// The first hunt arrives this many seconds after the fuse is reset, whatever the player's sanity.
+constexpr float FirstHuntDelay=25.f;
+// The drawer has a three-digit lock. Each of the three things carries one digit; the order is the time on the phone, 4:06.
+constexpr int DrawerCode=406;
+constexpr bool DrawerOpens(int code){return code==DrawerCode;}
+// 0 photograph, 1 blue card, 2 meter key. The journal lists them in that order, which is NOT the lock order (4, 0, 6).
+constexpr int ItemDigit(int item){return item==0?0:item==1?6:4;}
+// PLAY TIMER: counts while the player is actually playing (walking, inspecting, reading a scene), not in menus,
+// the pause screen, settings, the journal or the death screen.
+constexpr bool CountsAsPlay(int panel){return panel==0||panel==9||panel==11;}
 }
