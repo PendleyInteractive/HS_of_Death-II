@@ -40,3 +40,12 @@
 - [ ] Fab/MetaHuman: browse the free channels once the Chrome extension connects. Add only licensed free assets. Put any required paid asset in the cart for review, never purchase.
 - [ ] Verify nine VRM 1.0 exports, skin and animation in editor. No model exports were present during migration. The updated importer prefers SSSProfile, falling back to glTF.
 - [ ] Profile the updated house, finish graphics and accessibility checks and validate Shipping before distribution.
+
+## Acts in the game | 2026-12-16 (Amp)
+- [x] Play the act scenes in story order across the chapters, with the end of Act Two and a drafted Act Three, and two endings. See TEST_RESULTS.md.
+- [x] Keep the guilt line: every lost friend speaks at home in the first game' + "'" + 's order and is let go at the door ending.
+- [x] Keep the stalker unnamed until Act Three, where his name is first said.
+- [ ] Rerun the packaged build and the packaged survey with the act chapters. Listen to the new scenes by ear.
+- [ ] Owner review of Act Three and the two endings; make them canonical or change them.
+- [ ] Character animation: Emma' + "'" + 's model imports (Unreal/import_vrm.py now runs inside a full editor session; the commandlet form crashed). Skeletal animation has not been started, and eight models still need exporting from VRoid Studio.
+- [x] Packaged build and packaged survey rerun with the act chapters (2026-12-16). House.Route and Shop.Route pass; see TEST_RESULTS.md.

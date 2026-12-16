@@ -26,6 +26,8 @@ public:
  UPROPERTY() bool House=false;
  UPROPERTY() int32 Chapter=1;
  UPROPERTY() int32 MemoryStep=0;
+ // How many of the lost people have spoken at home in the act chapters, in the first game's order.
+ UPROPERTY() int32 GuiltSaid=0;
  UPROPERTY() float Sanity=100.f;
  UPROPERTY() float Battery=100.f;
  UPROPERTY() int32 Pills=0;
@@ -152,6 +154,10 @@ public:
  UPROPERTY() TObjectPtr<class UAudioComponent> Music;
  bool Seen(const FString& Scene) const;
  bool PlayScene(const FString& Scene);
+ FString NextGuilt();
+ void PlayAtHome(const TCHAR* Main);
+ void StoryDone();
+ TArray<FString> SceneQueue;
  void PumpStoryAudio();
  // 0 home, 1 street, 2 school library, 3 corner shop, 4 the house. Derived from position so saves and warps stay consistent.
  static int32 AreaOf(const FVector& P){return P.Y>18000.?4:P.Y>10000.?2:P.Y>4000.?0:P.Y<-4000.?1:3;}

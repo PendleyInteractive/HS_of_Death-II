@@ -299,3 +299,32 @@ Not verified: audio by ear, DLSS/FSR image quality by eye, frame generation (blo
 - House19 (plain velvet, grime decals): TESTS 0, PACKAGE 0, PACKAGED 0 (HouseSurvey-20261214-073404). Grime rendered too faint; velvet read salmon under the living-room lamp.
 - House20 (grime strength x1.6-3, darker velvet, less sheen): editor House.Route, Shop.Route, Checkpoint, Progression all Success; validation only the known VRM4U sample error; PACKAGE 0; PACKAGED 0 (HouseSurvey-20261214-074620, 84 shots, House.Route 129.3 s, Shop.Route 131.6 s). Reviewed shots 01164 (hall), 01170 (living room), 01180 (bathroom). Evidence/House18..20.
 - Not run this pass: sound-on run and profiles (performance not re-measured; ~40 decals and 6 curtain meshes added).
+
+## Acts in story order, with the guilt line (2026-12-16, Amp)
+
+The chapters now play the RenPy act scenes in story order and carry the story to an ending. The scene text itself is local (LocalSources/game, story.json) and is not committed. Act Three and the last two scenes of Act Two are drafts, non-canonical until the owner approves them.
+
+- Chapter 1 (the house, night): the phone call (hs2_frame), then the photograph plays s_kitchen and the blue card plays s_corner_shop. The drawer still ends the chapter with s_drawer.
+- Act Two: the end card opens at home with s_registry, and the next lost person speaks first. The front-door count leads to the street: Sandra' + "'" + 's door plays s_sandra and then s_sandra2, the returned letter plays s_framed_man, and the school gate opens the library with s_telling. The photograph plays s_rings, the street exit plays s_walk, and the corner shop takes the 4-1-3 sequence. Then the envelope plays at home (s_envelope) and the threshold at the last door (s_threshold), which ends Act Two.
+- Act Three: the shop (s_keeper), the library (s_tape), home (s_grant), the front door takes 2-1-2 (the grant' + "'" + 's quarter and year), the kitchen under the floor (s_under) and the letter (s_letter), with two endings. The door ending lets each lost person go, in order.
+- The stalker is not named in Act One or Act Two. His name is first said in Act Three, in the tape scene. The opening history card and its menu option no longer name him either.
+- The story player now follows a scene' + "'" + 's own branches (labels with a __ part), so choice branches play instead of ending the scene.
+- Every time Ace comes home in a later chapter, the next person he failed to save speaks first (s_lost_<name>), in the order the first game set (UShopSave::GuiltSaid). The guilt walls of the house are unchanged.
+
+| Check | Result and evidence |
+|---|---|
+| Editor build, Blueprint compile, data validation | Passed. Only the known VRM4U sample error. Evidence/Acts1/RunTests.txt |
+| Editor automation, first full run | HSII.House.Route, HSII.Shop.Route, HSII.Shop.Checkpoint and HSII.Shop.Progression all Success. Zero "House step" errors. Evidence/Acts1/EditorAutomation.log |
+| House route with the guilt checks | Success. The route now has 64 steps and checks that every lost person spoke at home in first-game order and that each was let go at the door ending. Evidence/Acts1/HouseRouteGuiltCheck.log |
+
+Not yet done: the packaged build and the packaged survey have not been rerun with these changes. Audio was not heard. The acts were driven by synthetic input, not by hand.
+
+| Packaged build, 2026-12-16 | Build_Game.bat exit 0, 1259 packages cooked (Evidence/Acts1/Package.txt). |
+| Packaged survey, 1920x1080 offscreen | HSII.House.Route Success in 263 s and HSII.Shop.Route in 132 s, both with 0 errors. 107 screenshots, zero "House step" errors, story loaded with 71 scenes. Evidence/HouseSurvey-20261216-141651. |
+
+Reviewed packaged screenshots: story panels for the new acts render and read correctly (for example 03047, the corner shop scene in Act Three), and the game returns to the main menu after the ending (03051). The end-of-act and THE END cards were not captured: the test presses on in the same frame it takes the shot. Audio was muted.
+
+| Ending cards, 2026-12-16 15:24 | The route test now photographs each ending card (end of chapter one, end of Act Two, THE END) and waits before it continues. A forced hold on the cards was tried and removed: it stopped the Act Two card from taking its button. The cards wait for a fresh button press, as before. Cards inspected: Evidence/Acts1/Card_ScreenShot00118-00120.png. |
+| Packaged rerun after the card change | Build exit 0. HSII.House.Route Success (268 s) and HSII.Shop.Route Success (132 s), 0 errors. Evidence/Acts1/PackagedTest.txt and the latest HouseSurvey folder. |
+
+| Rebuild and packaged rerun, 2026-12-16 18:15 | Build exit 0. Packaged survey passed: see Evidence/Acts1/PackagedTest.txt. |

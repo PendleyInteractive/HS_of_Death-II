@@ -22,7 +22,7 @@ class FHouseRoute final : public IAutomationLatentCommand {
  FAutomationTestBase* Test;
  double Deadline=FPlatformTime::Seconds()+480;
  float Next=0, Mark=0, SaveSanity=0;
- int32 Survey=0,Passage=0,PortraitStep=0;
+ int32 Survey=0,Passage=0,PortraitStep=0,Card=0;
  int32 Step=0, Sub=0, Count=0, LoggedStep=-1, LoggedSub=-1, Dial=0, Intro=0, Jour=0, Guilt=0;
  const bool Capture=FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"));
  FKey Held;
@@ -280,37 +280,70 @@ public:
     P->DirectorOn=false;
     StandLook(450,430,P->DrawerAt+FVector(0,0,80));Tap(EKeys::E);break;
    case 29: Check(P->State->Ended,TEXT("Items in the drawer"));Next+=2.8f;break;
-   case 30: if(P->Panel==0)return false;Check(P->Panel==6,TEXT("End of chapter"));Shot();Tap(EKeys::N);break;
+   case 30:
+    // The ending card holds for a moment before it takes a button. Photograph it, wait, then leave it.
+    if(!Card){if(P->Panel!=6)return false;Card=1;Shot();Next+=1.7f;return false;}
+    Card=0;Tap(EKeys::N);break;
+
+   // Act Two, in story order: the registry, Sandra's door twice, the returned letter, the telling,
+   // the photograph, the walk, the corner shop, the envelope and the threshold. Then Act Three to the letter.
    case 31:
-    Check(P->State->Chapter==2&&P->AreaOf(P->GetActorLocation())==4,TEXT("Second chapter in house"));
+    Check(P->State->Chapter==2&&P->AreaOf(P->GetActorLocation())==4&&P->State->Story.Contains(TEXT("seen:s_registry")),TEXT("Act Two opens at home with the registry"));
     StandLook(730,0,FVector(810,HY,120));Sub=0;Next+=.6f;break;
-   case 32:
-   case 38:{
-    if(Step==38&&Sub==0){
-     Check(P->AreaOf(P->GetActorLocation())==3,TEXT("Shop threshold"));
-     P->SetActorLocation({100,350,92});
-    }
+   case 32:{
     // Reject 000, then exercise the dial through input events.
-    const FString Sequence=Step==32?TEXT("EEE++E++++E+++E"):TEXT("++++E+E+++E");
-    if(Sub==3&&Step==32)Check(P->LockCount==0&&P->AreaOf(P->GetActorLocation())==4,TEXT("Rejected incorrect count"));
-    if(Sub<Sequence.Len()){Tap(Sequence[Sub++]==TEXT('+')?EKeys::Up:EKeys::E);return false;}
-    break;}
-   case 33:
-    Check(P->AreaOf(P->GetActorLocation())==1,TEXT("Cup, book and sheet count opens street"));
-    P->SetActorLocation({1390,-5800,92});Next+=1.f;break;
+    const FString Sequence=TEXT("EEE++E++++E+++E");
+    if(Sub==3)Check(P->LockCount==0&&P->AreaOf(P->GetActorLocation())==4,TEXT("Rejected incorrect count"));
+    if(Sub<Sequence.Len()){Tap(Sequence[Sub++]==TEXT('+')?EKeys::Up:EKeys::E);return false;
+    }break;}
+   case 33: Check(P->AreaOf(P->GetActorLocation())==1,TEXT("Cup, book and sheet count opens street"));P->SetActorLocation({620,-6000,92});Next+=.4f;break;
    case 34: Tap(EKeys::E);break;
-   case 35:
-    Check(P->State->Chapter==3&&P->AreaOf(P->GetActorLocation())==2,TEXT("Library threshold"));
-    P->SetActorLocation({-510,12200,92});Tap(EKeys::E);break;
-   case 36:
-    Check(P->State->MemoryStep==1,TEXT("Photograph examined"));
-    P->SetActorLocation({-560,12000,92});Tap(EKeys::E);break;
-   case 37:
-    Check(P->AreaOf(P->GetActorLocation())==1,TEXT("Library return"));
-    P->SetActorLocation({3920,-6000,92});Tap(EKeys::E);Sub=0;break;
-   case 39:
-    Check(P->Panel==6&&P->State->Chapter==3,TEXT("Reversed sequence ends third chapter"));Shot();Tap(EKeys::Enter);break;
-   case 40:
+   case 35: Check(P->State->Story.Contains(TEXT("seen:s_sandra")),TEXT("Sandra's account plays at her door"));P->SetActorLocation({620,-6000,92});Next+=.4f;break;
+   case 36: Tap(EKeys::E);break;
+   case 37: Check(P->State->Story.Contains(TEXT("seen:s_sandra2"))&&P->State->MemoryStep==2,TEXT("The second visit to Sandra plays"));P->SetActorLocation({2350,-6000,92});Next+=.4f;break;
+   case 38: Tap(EKeys::E);break;
+   case 39: Check(P->State->Story.Contains(TEXT("seen:s_framed_man")),TEXT("The framed man plays at the returned letter"));P->SetActorLocation({1390,-5750,92});Next+=.4f;break;
+   case 40: Tap(EKeys::E);break;
+   case 41: Check(P->State->Chapter==3&&P->AreaOf(P->GetActorLocation())==2&&P->State->Story.Contains(TEXT("seen:s_telling")),TEXT("The telling plays in the library"));P->SetActorLocation({-510,12200,92});Next+=.4f;break;
+   case 42: Tap(EKeys::E);break;
+   case 43: Check(P->State->Story.Contains(TEXT("seen:s_rings")),TEXT("The rings play at the photograph"));P->SetActorLocation({-560,12000,92});Next+=.4f;break;
+   case 44: Tap(EKeys::E);break;
+   case 45: Check(P->AreaOf(P->GetActorLocation())==1&&P->State->Story.Contains(TEXT("seen:s_walk")),TEXT("The walk plays on the street"));P->SetActorLocation({3920,-6000,92});Next+=.4f;break;
+   case 46: Tap(EKeys::E);break;
+   case 47: Check(P->AreaOf(P->GetActorLocation())==3,TEXT("Shop threshold"));P->SetActorLocation({100,350,92});Sub=0;break;
+   case 48:{const FString Sequence=TEXT("++++E+E+++E");if(Sub<Sequence.Len()){Tap(Sequence[Sub++]==TEXT('+')?EKeys::Up:EKeys::E);return false;}break;}
+   case 49: Check(P->AreaOf(P->GetActorLocation())==4&&P->State->Story.Contains(TEXT("seen:s_envelope")),TEXT("The envelope plays at home"));P->SetActorLocation({760,HY,92});Next+=.4f;break;
+   case 50: Tap(EKeys::E);break;
+   case 51: Check(P->AreaOf(P->GetActorLocation())==1&&P->State->Story.Contains(TEXT("seen:s_threshold")),TEXT("The threshold plays at the last door"));Next+=.4f;break;
+   case 52: if(P->Panel==11)return false;Tap(EKeys::E);break;
+   case 53:
+    if(P->Panel==0)return false;
+    Check(P->Panel==6&&P->State->Chapter==3,TEXT("End of Act Two"));
+    if(!Card){Card=1;Shot();Next+=1.7f;return false;}
+    Card=0;Tap(EKeys::N);break;
+
+   case 54: Check(P->State->Chapter==4&&P->AreaOf(P->GetActorLocation())==3&&P->State->Story.Contains(TEXT("seen:s_keeper")),TEXT("Act Three opens in the corner shop"));P->SetActorLocation({100,460,92});Next+=.4f;break;
+   case 55: Tap(EKeys::E);break;
+   case 56: Check(P->State->Story.Contains(TEXT("seen:s_tape"))&&P->AreaOf(P->GetActorLocation())==2,TEXT("The tape plays in the library"));P->SetActorLocation({-600,12000,92});Next+=.4f;break;
+   case 57: Tap(EKeys::E);break;
+   case 58: Check(P->State->Story.Contains(TEXT("seen:s_grant"))&&P->AreaOf(P->GetActorLocation())==4,TEXT("The grant plays at home"));P->SetActorLocation({760,HY,92});Sub=0;break;
+   case 59:{const FString Sequence=TEXT("++E+E++E");if(Sub<Sequence.Len()){Tap(Sequence[Sub++]==TEXT('+')?EKeys::Up:EKeys::E);return false;}break;}
+   case 60: Check(P->State->Story.Contains(TEXT("seen:s_under"))&&P->AreaOf(P->GetActorLocation())==4,TEXT("The kitchen under the laminate plays"));P->SetActorLocation({-575,HY+320,92});Next+=.4f;break;
+   case 61: Tap(EKeys::E);break;
+   case 62:{
+    if(P->Panel!=6)return false;
+    Check(P->State->Chapter==4&&P->State->Story.Contains(TEXT("seen:s_letter")),TEXT("The letter ends the story"));
+    // The guilt runs through the acts: every lost person spoke at home, in the order the first game set them.
+    Check(P->State->GuiltSaid==P->State->Lost.Num(),TEXT("Each lost person spoke at home"));
+    int32 Prev=-1;
+    for(const FString& Name:P->State->Lost){
+     const int32 At=P->State->Story.Find(TEXT("seen:s_lost_")+Name);
+     Check(At>Prev,FString(TEXT("The lost spoke in order: "))+Name);Prev=At;
+     Check(P->State->Story.Contains(TEXT("seen:s_freed_")+Name),FString(TEXT("The freed went: "))+Name);
+    }
+    if(!Card){Card=1;Shot();Next+=1.7f;return false;}
+    Card=0;Tap(EKeys::Enter);break;}
+   case 63:
     Check(P->Panel==1,TEXT("Back to menu"));
     P->DirectorOn=true;P->SlotPrefix.Empty();
     for(const TCHAR* Slot:{TEXT("HSII_auto"),TEXT("HSII_manual"),TEXT("HSII_settings")})UGameplayStatics::DeleteGameInSlot(Prefix+Slot,0);

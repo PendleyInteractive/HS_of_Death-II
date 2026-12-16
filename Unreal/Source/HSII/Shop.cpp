@@ -1249,6 +1249,33 @@ bool AShopPawn::PlayScene(const FString& Scene){
  PumpStoryAudio();
  return true;
 }
+// The next person Ace failed to save, in the order the first game set them.
+FString AShopPawn::NextGuilt(){
+ if(!State||State->GuiltSaid>=State->Lost.Num())return FString();
+ const FString Name=TEXT("s_lost_")+State->Lost[State->GuiltSaid];
+ ++State->GuiltSaid;
+ return Name;
+}
+// Coming home in a later chapter: the next lost person speaks first, then the story scene.
+void AShopPawn::PlayAtHome(const TCHAR* Main){
+ const FString Guilt=NextGuilt();
+ if(!Guilt.IsEmpty()&&PlayScene(Guilt)){SceneQueue.Add(Main);return;}
+ PlayScene(Main);
+}
+// A scene has ended. Play on through the queue, or close the story panel.
+void AShopPawn::StoryDone(){
+ while(SceneQueue.Num()){
+  const FString Next=SceneQueue[0];SceneQueue.RemoveAt(0);
+  if(PlayScene(Next))return;
+ }
+ // The door ending: each lost person goes, in the first game's order.
+ if(State->House&&State->Chapter==4&&Story.Scene==TEXT("s_letter__lock")){
+  for(const FString& Name:State->Lost)if(!Seen(TEXT("s_freed_")+Name))SceneQueue.Add(TEXT("s_freed_")+Name);
+  if(SceneQueue.Num()){StoryDone();return;}
+ }
+ Panel=0;
+}
+
 void AShopPawn::PumpStoryAudio(){
  // The sequel's scenes play without the first game's music. Sound effects named by a scene play only if
  // the new set has them.
@@ -1447,10 +1474,10 @@ void AShopPawn::Tick(float Dt){
    const FKey Numbers[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four};
    for(int32 i=0;i<FMath::Min(Count,4);++i)if(Hit(Numbers[i]))Pick=i;
    if(Pick<0&&Use)Pick=Choice;
-   if(Pick>=0){State->Story.Add(FString::Printf(TEXT("%s:%d"),*Story.Scene,Pick));Choice=0;if(!Story.Pick(Pick))Panel=0;}
+   if(Pick>=0){State->Story.Add(FString::Printf(TEXT("%s:%d"),*Story.Scene,Pick));Choice=0;if(!Story.Pick(Pick))StoryDone();}
   }
-  else if(Use){if(!Story.Step())Panel=0;}
-  else if(Back){while(Story.Step()&&!Story.Options.Num()){} if(!Story.Active())Panel=0;}
+  else if(Use){if(!Story.Step())StoryDone();}
+  else if(Back){while(Story.Step()&&!Story.Options.Num()){} if(!Story.Active())StoryDone();}
   PumpStoryAudio();
   if(!Panel&&State->Stage!=3&&!State->House)Save(TEXT("HSII_auto"));
   return;}
@@ -1489,11 +1516,20 @@ void AShopPawn::Tick(float Dt){
  }
  if(Back){SaveSettings();Panel=SettingsReturn;}
  return;}
- if(Panel==6&&State->House&&State->Chapter==1&&(Hit(EKeys::N)||Hit(EKeys::Gamepad_FaceButton_Top))){
-  State->Chapter=2;State->MemoryStep=0;Panel=0;State->Power=true;
-  State->LightsOn=7;State->DeadBulbs=0;State->Battery=100;
-  State->Position=FVector(-740,HouseY+175,92);State->Yaw=45;
-  ApplyHouse();PlayScene(TEXT("s_kitchen"));return;
+ // The end card of chapter one opens Act Two; the end of Act Two opens Act Three.
+ if(Panel==6&&State->House&&(State->Chapter==1||State->Chapter==3)&&(Hit(EKeys::N)||Hit(EKeys::Gamepad_FaceButton_Top))){
+  Panel=0;State->Power=true;
+  State->LightsOn=7;State->DeadBulbs=0;State->Battery=100;State->MemoryStep=0;
+  if(State->Chapter==1){
+   State->Chapter=2;
+   State->Position=FVector(-740,HouseY+175,92);State->Yaw=45;
+   ApplyHouse();PlayAtHome(TEXT("s_registry"));
+  }else{
+   State->Chapter=4;
+   State->Position=FVector(100,350,92);State->Yaw=90;
+   ApplyHouse();PlayScene(TEXT("s_keeper"));
+  }
+  return;
  }
  if(Panel==2&&State->House){
   // The opening card asks about HS of Death. Enter: never played (a fixed history). 1: set it yourself. 2: surprise me.
@@ -1965,12 +2001,13 @@ void AShopHUD::DrawHUD(){
   }
   if(P->Panel==6){
    DrawRect(FLinearColor::Black,0,0,W,H);
-   if(P->State->Chapter==3){
-    Center(TEXT("END OF CHAPTER THREE"),H*.4f,1.4f,Paper);
-   }else Center(TEXT("The drawer is shut. The phone rings four times, and stops.\n\nEND OF CHAPTER ONE"),H*.4f,1.4f,Paper);
-   if(P->State->Chapter==1)Center(TEXT("N / Y   Continue into chapter two"),H*.57f,1.f,Paper);
-   Center(TEXT("NON-CANONICAL PROTOTYPE        Enter / A   Menu"),H*.7f,1.f,FLinearColor(.6f,.58f,.52f));
-   if(P->State->Chapter==1)Buttons({{TEXT("Chapter two"),EKeys::N},{TEXT("Menu"),EKeys::Enter}});
+   const bool More=P->State->Chapter==1||P->State->Chapter==3;
+   if(P->State->Chapter==3)Center(TEXT("You do not go in.\n\nEND OF ACT TWO"),H*.4f,1.4f,Paper);
+   else if(P->State->Chapter==4)Center(TEXT("HS OF DEATH II\n\nTHE END"),H*.4f,1.4f,Paper);
+   else Center(TEXT("The drawer is shut. The phone rings four times, and stops.\n\nEND OF ACT ONE"),H*.4f,1.4f,Paper);
+   if(More)Center(FString::Printf(TEXT("N / Y   Continue into %s"),P->State->Chapter==1?TEXT("Act Two"):TEXT("Act Three")),H*.57f,1.f,Paper);
+   Center(TEXT("ACTS   /   DRAFT PORT   NON-CANONICAL        Enter / A   Menu"),H*.7f,1.f,FLinearColor(.6f,.58f,.52f));
+   if(More)Buttons({{P->State->Chapter==1?TEXT("Act Two"):TEXT("Act Three"),EKeys::N},{TEXT("Menu"),EKeys::Enter}});
    else Buttons({{TEXT("Menu"),EKeys::Enter}});
    return;
   }
@@ -1988,7 +2025,7 @@ void AShopHUD::DrawHUD(){
    Flash();return;
   }
   if(P->CaptionTime>0&&P->Subtitles)Center(P->Caption,H*.12f,1.1f*P->CaptionScale,FLinearColor(.85f,.8f,.7f,.9f));
-  if(P->State->Chapter>1)Center(FString::Printf(TEXT("NIGHTMARE   /   %d     NON-CANONICAL"),P->State->Chapter),H*.06f,.88f,Paper);
+   if(P->State->Chapter>1)Center(FString::Printf(TEXT("ACT %s   /   DRAFT PORT   NON-CANONICAL"),P->State->Chapter==4?TEXT("THREE"):TEXT("TWO")),H*.06f,.88f,Paper);
   if(!P->HousePrompt.IsEmpty())Center(P->HousePrompt,H*.62f,1.f,FLinearColor(.85f,.8f,.7f,.75f));
   if(P->Notice>0)Center(P->Message,H*.82f,1.15f,FLinearColor(.93f,.85f,.7f,FMath::Clamp(P->Notice,0.f,1.f)));
   if(P->Torch&&P->Torch->IsVisible())DrawText(FString::Printf(TEXT("%d%%"),FMath::RoundToInt(P->State->Battery)),FLinearColor(.7f,.75f,.8f,.5f),W-70*S,H-34*S,GEngine->GetSmallFont(),1.f*S);

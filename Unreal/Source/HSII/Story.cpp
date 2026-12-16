@@ -92,6 +92,12 @@ bool FStoryPlayer::Has(const FString& Name) const{ return Scenes&&Scenes->HasTyp
 bool FStoryPlayer::Start(const FString& Name){
  if(!Load()||!Has(Name))return false;
  Stack.Reset();Options.Reset();OptionOps.Reset();Next.Empty();Lines=0;
+ RootScene=Name;
+ return Enter(Name);
+}
+
+// Opens a label and runs to its first line. Start() clears the scene; Enter() also serves its branches.
+bool FStoryPlayer::Enter(const FString& Name){
  Scene=Name;Stack.Add({Scenes->GetArrayField(Name),0});
  return Step();
 }
@@ -136,7 +142,12 @@ bool FStoryPlayer::Step(){
    const FString Key=Op->GetStringField(TEXT("name"))+TEXT("|");if(!E.Contains(TEXT("|")+Key))E+=Key;
    continue;
   }
-  if(T==TEXT("jump")){Next=Op->GetStringField(TEXT("to"));Stack.Reset();return false;}
+  if(T==TEXT("jump")){
+   const FString To=Op->GetStringField(TEXT("to"));Next=To;Stack.Reset();
+   // A branch of this scene (its label with a __ part) plays on. A jump to another scene ends the station.
+   if(To.StartsWith(RootScene+TEXT("__"))&&Has(To))return Enter(To);
+   return false;
+  }
   if(T==TEXT("return")){Stack.Reset();return false;}
  }
  return false;

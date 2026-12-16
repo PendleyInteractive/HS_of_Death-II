@@ -9,7 +9,7 @@ struct FStoryPlayer {
  TSharedPtr<FJsonObject> Scenes;
  struct FFrame { TArray<TSharedPtr<FJsonValue>> Ops; int32 Index=0; };
  TArray<FFrame> Stack;
- FString Scene, Who, Text, Next;
+ FString Scene, Who, Text, Next, RootScene;
  bool Center=false, Placeholder=false;
  int32 Lines=0;
  TArray<FString> Options;
@@ -25,6 +25,7 @@ struct FStoryPlayer {
  bool Load();
  bool Has(const FString& Name) const;
  bool Start(const FString& Name);
+ bool Enter(const FString& Name);
  // Runs to the next line or menu. Returns false when the scene is over.
  bool Step();
  // Chooses a menu option and runs to its first line.

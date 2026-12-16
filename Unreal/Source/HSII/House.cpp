@@ -221,7 +221,7 @@ TArray<FString> AShopPawn::HistoryOptions(FString& Question) const{
  TArray<FString> O;
  switch(HistStep){
   case 1: Question=TEXT("Which ending did you reach in HS of Death?");
-   O={TEXT("Free  -  Ace is outside; Victor is still out there."),TEXT("Justice  -  a partial print gives the investigation a foothold."),
+   O={TEXT("Free  -  Ace is outside; the man is still out there."),TEXT("Justice  -  a partial print gives the investigation a foothold."),
       TEXT("Framed  -  Ace's invented evidence damaged the case."),TEXT("Fin  -  Ace finishes another telling, one room still left out."),
       TEXT("What a Dream  -  Ace doubts parts of his memory, not the deaths."),TEXT("Execution  -  Ace is serving life without parole.")};break;
   case 2: Question=TEXT("Who survived the school?");for(const TCHAR* N:HistSchool)O.Add(N);break;
@@ -314,8 +314,13 @@ void AShopPawn::ApplyHouse(){
 }
 
 FString AShopPawn::Journal() const{
- if(State->Chapter==2)return TEXT("II   /   THE TABLES\nCount cups in the kitchen, books and loose sheets on the dining table.\nEnter those counts in order at the front door. Find the school on the street.");
- if(State->Chapter==3)return TEXT("III   /   THE ECHO\nRead the photograph at the back of the library.\nReverse the order of the three sounds. Repeat them in the shop.");
+ if(State->Chapter==2)return TEXT("ACT TWO   /   THE PAPERWORK\nA number on the back of a returned letter has an address. On the street: the door with the drying board, twice, and the door with the returned letter. Then the school.");
+ if(State->Chapter==3){
+  FString T3=TEXT("ACT TWO   /   THE PAPERWORK\nRead the photograph at the back of the library. Reverse the order of the three sounds in the corner shop.");
+  if(State->MemoryStep>=6)T3+=TEXT("\nThe envelope is still sealed. At night, go back to the last door on the street.");
+  return T3;
+ }
+ if(State->Chapter==4)return TEXT("ACT THREE   /   THE KEEPING\nThe keeper. The tape. The grant.\nThe front door: when it was kept. Quarter, then year.");
  FString T=TEXT("JOURNAL");
  if(!State->Answered)T+=TEXT("\n-  4:06. The phone is ringing downstairs. Nobody else is home.");
  else if(!State->FuseReset)T+=TEXT("\n-  The power went the moment I put the phone down. The fuse box is in the basement.");
@@ -719,6 +724,9 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
     else if(I.Kind==1){++State->Spares;Message=TEXT("A battery pack. R to swap it into the phone.");}
     else Message=FString::Printf(TEXT("The %s. It is warm, as if someone has been holding it."),*I.Name);
     Notice=2.5f;Cue(TEXT("click"),I.Pos);
+    // Story order: the photograph opens the account (Act 1), the blue card is the corner shop.
+    if(I.Id==TEXT("photo")&&PlayScene(TEXT("s_kitchen")))return;
+    if(I.Id==TEXT("card")&&PlayScene(TEXT("s_corner_shop")))return;
    }
   }
   if(!State->Answered&&Near(PhoneAt,150)&&Offer(TEXT("E  answer the phone"))){
@@ -916,68 +924,97 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  if(!Done&&Haunting)HousePrompt=Hidden?TEXT("hold RMB  hold your breath"):TEXT("Hide.");
 }
 
-// Optional nightmare chapters. Only scene identifiers enter source control.
+// Act Two and Act Three, in story order. The chapters revisit the same places: the house, the
+// street, the school library and the corner shop. Each station plays one scene once and moves on;
+// a branch inside a scene (label__part) plays on, a jump to another scene ends the station.
+// Only scene identifiers enter source control. Draft port: non-canonical until the owner approves.
 void AShopPawn::TickMemory(APlayerController* C,bool Use){
- const FVector Me=GetActorLocation();
- const int32 Zone=AreaOf(Me);
- auto Near=[&](double X,double Y){return FVector::Dist2D(Me,FVector(X,Y,0))<185;};
- auto Travel=[&](FVector At,float Yaw){
-  GetCharacterMovement()->StopMovementImmediately();
-  SetActorLocation(At,false,nullptr,ETeleportType::TeleportPhysics);
-  C->SetControlRotation(FRotator(0,Yaw,0));Cue(TEXT("door_open_creaky"),At);
-  LockDigits=LockCount=Wheel=0;
- };
- auto Hit=[C](FKey K){return C->WasInputKeyJustPressed(K);};
- auto EnterCode=[&](int32 Code,const TCHAR* Clue){
-  if(Hit(EKeys::Up)||Hit(EKeys::Gamepad_DPad_Up))Wheel=(Wheel+1)%10;
-  if(Hit(EKeys::Down)||Hit(EKeys::Gamepad_DPad_Down))Wheel=(Wheel+9)%10;
-  HousePrompt=FString::Printf(TEXT("%s\n%s [%d]    Up / Down   E / A  confirm"),Clue,
-   LockCount?*FString::FromInt(LockDigits):TEXT(""),Wheel);
-  if(!Use)return false;
-  LockDigits=LockDigits*10+Wheel;Wheel=0;
-  Cue(TEXT("clock_tick_tock_01"),Me);
-  if(++LockCount<3)return false;
-  const bool Correct=LockDigits==Code;
-  LockDigits=LockCount=0;
-  if(!Correct){Message=TEXT("The lock snaps back.");Notice=2;Cue(TEXT("door_close"),Me);}
-  return Correct;
- };
- if(Zone==4){
-  HousePrompt=TEXT("Count cups, books and loose sheets. Take the numbers to the front door.");
-  if(FMath::Abs(Me.Z-92)<100&&Near(-575,HouseY+320))HousePrompt=TEXT("Two cups. The dining room is next door.");
-  if(FMath::Abs(Me.Z-92)<100&&Near(-50,HouseY+350))HousePrompt=TEXT("Four books, three loose sheets. The cups come first.");
-  if(Near(820,HouseY)&&FMath::Abs(Me.Z-92)<100&&EnterCode(243,TEXT("CUPS   /   BOOKS   /   SHEETS"))){
-   // The street at its grey hour: the walk scene, or a scare if the local story file lacks it.
-   Travel({-330,-6000,100},0);if(!PlayScene(TEXT("s_walk")))Scare();
+  const FVector Me=GetActorLocation();
+  const int32 Zone=AreaOf(Me);
+  const int32 Chapter=State->Chapter;
+  int32& Step=State->MemoryStep;
+  auto Near=[&](double X,double Y){return FVector::Dist2D(Me,FVector(X,Y,0))<185;};
+  auto Ground=[&](double Z){return FMath::Abs(Me.Z-Z)<100;};
+  auto Travel=[&](FVector At,float Yaw){
+   GetCharacterMovement()->StopMovementImmediately();
+   SetActorLocation(At,false,nullptr,ETeleportType::TeleportPhysics);
+   C->SetControlRotation(FRotator(0,Yaw,0));Cue(TEXT("door_open_creaky"),At);
+   LockDigits=LockCount=Wheel=0;
+  };
+  auto Hit=[C](FKey K){return C->WasInputKeyJustPressed(K);};
+  auto EnterCode=[&](int32 Code,const TCHAR* Clue){
+   if(Hit(EKeys::Up)||Hit(EKeys::Gamepad_DPad_Up))Wheel=(Wheel+1)%10;
+   if(Hit(EKeys::Down)||Hit(EKeys::Gamepad_DPad_Down))Wheel=(Wheel+9)%10;
+   HousePrompt=FString::Printf(TEXT("%s\n%s [%d]    Up / Down   E / A  confirm"),Clue,
+    LockCount?*FString::FromInt(LockDigits):TEXT(""),Wheel);
+   if(!Use)return false;
+   LockDigits=LockDigits*10+Wheel;Wheel=0;
+   Cue(TEXT("clock_tick_tock_01"),Me);
+   if(++LockCount<3)return false;
+   const bool Correct=LockDigits==Code;
+   LockDigits=LockCount=0;
+   if(!Correct){Message=TEXT("The lock snaps back.");Notice=2;Cue(TEXT("door_close"),Me);}
+   return Correct;
+  };
+  if(Chapter==4){
+   // Act Three: the corner shop, the library, home, the kitchen under the laminate, the letter.
+   if(Zone==3){
+    if(Step==0){HousePrompt=TEXT("E / A   Leave the shop");if(Use){Step=1;Travel({-450,12000,100},0);PlayScene(TEXT("s_tape"));}}
+    else HousePrompt=TEXT("The keeper watches you go.");
+   }else if(Zone==2&&Step==1){
+    HousePrompt=TEXT("E / A   Take the tape home");
+    if(Near(-660,12000)&&Use){Step=2;Travel({650,HouseY+250,432},-120);PlayAtHome(TEXT("s_grant"));}
+   }else if(Zone==4){
+    if(Step==2&&Near(820,HouseY)&&Ground(92)&&EnterCode(212,TEXT("WHEN IT WAS KEPT   QUARTER / YEAR"))){
+     Step=3;Travel({-575,HouseY+320,92},0);PlayScene(TEXT("s_under"));
+    }else if(Step==3&&Near(-575,HouseY+320)&&Ground(92)){
+     HousePrompt=TEXT("E / A   Put the floor back. Go home.");
+     if(Use){Step=4;Travel({650,HouseY+250,432},-120);PlayAtHome(TEXT("s_letter"));}
+    }else if(Step==4&&Panel!=11){Panel=6;
+    }else if(Step==2)HousePrompt=TEXT("The front door. When it was kept: quarter, then year.");
+   }
+   return;
   }
- }else if(Zone==1){
-  HousePrompt=State->Chapter==2?TEXT("Find the school on the left."):TEXT("Walk to the last door on the street.");
-  if(State->Chapter==2&&Near(1390,-5700)){
-   HousePrompt=TEXT("E / A   Cross into chapter three");
-   if(Use){State->Chapter=3;Travel({-450,12000,100},0);PlayScene(TEXT("s_sandra"));}
-  }else if(State->Chapter==3&&Near(4000,-6000)){
-   HousePrompt=TEXT("E / A   Enter the shop");
-   if(Use){Travel({0,0,100},90);PlayScene(TEXT("s_corner_shop"));}
-  }
- }else if(Zone==2){
-  HousePrompt=TEXT("Find the photograph by the library entrance.");
-  if(Near(-560,12260)&&!State->MemoryStep){
-   HousePrompt=TEXT("E / A   Turn over the photograph");
-   if(Use){State->MemoryStep=1;Cue(TEXT("knock_three"),Me);PlayScene(TEXT("s_rings"));}
-  }else if(State->MemoryStep){
-   HousePrompt=TEXT("Three knocks. One voice. Four rings. The shop remembers backwards.");
-   if(Near(-660,12000)){
-    HousePrompt+=TEXT("\nE / A   Return to the street");
-    if(Use)Travel({1390,-5950,100},0);
+  if(Chapter==2){
+   if(Zone==4){
+    HousePrompt=TEXT("Count cups, books and loose sheets. Take the numbers to the front door.");
+    if(Ground(92)&&Near(-575,HouseY+320))HousePrompt=TEXT("Two cups. The dining room is next door.");
+    if(Ground(92)&&Near(-50,HouseY+350))HousePrompt=TEXT("Four books, three loose sheets. The cups come first.");
+    if(Ground(92)&&Near(820,HouseY)&&EnterCode(243,TEXT("CUPS   /   BOOKS   /   SHEETS"))){Step=0;Travel({-330,-6000,100},0);}
+   }else if(Zone==1){
+    if(Step<=1&&Near(620,-6000)){
+     HousePrompt=Step==0?TEXT("E / A   Knock at the door with the drying board"):TEXT("E / A   Knock again. It is the wrong day for a visit.");
+     if(Use){PlayScene(Step==0?TEXT("s_sandra"):TEXT("s_sandra2"));Step=Step==0?1:2;}
+    }else if(Step==2&&Near(2350,-6000)){
+     HousePrompt=TEXT("E / A   A returned letter on the mat");
+     if(Use){PlayScene(TEXT("s_framed_man"));Step=3;}
+    }else if(Step>=3&&Near(1390,-5700)){
+     HousePrompt=TEXT("E / A   Cross into the library");
+     if(Use){State->Chapter=3;Step=4;Travel({-450,12000,100},0);PlayScene(TEXT("s_telling"));}
+    }else HousePrompt=Step<2?TEXT("Sandra's door is the third on the left. Then the door with the letter."):TEXT("The school is on the left.");
+   }
+  }else if(Chapter==3){
+   if(Zone==2){
+    if(Step==4&&Near(-560,12260)){
+     HousePrompt=TEXT("E / A   Turn over the photograph");
+     if(Use){Step=5;Cue(TEXT("knock_three"),Me);PlayScene(TEXT("s_rings"));}
+    }else if(Step>=5&&Near(-660,12000)){
+     HousePrompt=TEXT("Three knocks. One voice. Four rings.\nE / A   Back to the street");
+     if(Use){Travel({1390,-5950,100},0);PlayScene(TEXT("s_walk"));}
+    }else HousePrompt=TEXT("The photograph is by the entrance.");
+   }else if(Zone==1&&Step>=5&&Near(3920,-6000)){
+    HousePrompt=Step==7?TEXT("E / A   Leave number nine"):TEXT("E / A   The corner shop");
+    if(Step==7&&Use)Panel=6;
+    else if(Step<6&&Use)Travel({0,0,100},90);
+   }else if(Zone==3&&Step<6&&Near(100,460)&&EnterCode(413,TEXT("Reverse the photograph's sequence"))){
+    Step=6;Travel({650,HouseY+250,432},-120);PlayAtHome(TEXT("s_envelope"));
+   }else if(Zone==4&&Step==6&&Near(820,HouseY)&&Ground(92)){
+    HousePrompt=TEXT("E / A   Night. Go back to the last door");
+    if(Use){Step=7;Travel({3920,-6000,92},0);PlayScene(TEXT("s_threshold"));}
    }
   }
- }else if(Zone==3){
-  HousePrompt=TEXT("Find the keeper. Remember the photograph in reverse.");
-  if(Near(100,460)&&EnterCode(413,TEXT("Reverse the photograph's sequence"))){
-   Cue(TEXT("clock_chime"),Me);Panel=6;
-  }
- }
 }
+
 
 void AShopPawn::MixHouse(){
  // The house has no ambience: silence, so every real sound lands. Anything left playing is stopped.

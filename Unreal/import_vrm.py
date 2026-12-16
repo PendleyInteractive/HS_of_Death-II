@@ -1,5 +1,9 @@
 # Imports every VRoid export in LocalSources/VRM into /Game/Characters/<Name> with VRM4U, then saves.
-# Run: UnrealEditor-Cmd.exe HSII.uproject -run=pythonscript -script=<this file> -AllowCommandletRendering -unattended
+# Run it INSIDE a full editor session (the importer syncs the Content Browser, which needs a
+# live Slate application - a -run=pythonscript commandlet has none and crashes in
+# VRM4ULoader, see Evidence/EmmaRig/import.log):
+#   set HSII_VRM_QUIT=1
+#   UnrealEditor-Cmd.exe HSII.uproject -ExecCmds="py=<this file>" -unattended -nop4 -nosound -NoSplash
 # The .vrm files stay local (LocalSources is ignored); only the imported assets enter the project.
 import os
 import unreal
@@ -28,15 +32,25 @@ def main():
         if not os.path.isfile(path):
             unreal.log_warning("HSII VRM: missing %s" % path)
             continue
-        dest = "/Game/Characters/" + name
+        # VRM4U takes the full object path of its asset-list object; the meshes, skeleton,
+        # materials and textures are generated beside it, in the same folder.
+        folder = "/Game/Characters/" + name
+        dest = folder + "/" + name
         result = unreal.VrmImporterBPFunctionLibrary.import_vrm_file_with_editor_defaults(path, dest, mat)
         if result is None:
             unreal.log_error("HSII VRM: import failed for %s" % name)
             continue
-        unreal.EditorAssetLibrary.save_directory(dest, only_if_is_dirty=False, recursive=True)
         found += 1
-        unreal.log("HSII VRM: imported %s -> %s" % (name, dest))
+        if not unreal.EditorAssetLibrary.save_directory(folder, only_if_is_dirty=False, recursive=True):
+            unreal.log_error("HSII VRM: saving failed under %s" % folder)
+        assets = unreal.EditorAssetLibrary.list_assets(folder, recursive=True, include_folder=False)
+        unreal.log("HSII VRM: imported %s -> %s (%d assets saved)" % (name, folder, len(assets)))
     unreal.log("HSII VRM: %d of %d imported" % (found, len(NAMES)))
 
 
 main()
+
+# Close the editor only for the scripted launch above; running this from the editor's own
+# Python console leaves the editor open.
+if os.environ.get("HSII_VRM_QUIT") == "1":
+    unreal.SystemLibrary.quit_editor()
