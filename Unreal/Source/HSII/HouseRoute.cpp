@@ -22,8 +22,8 @@ class FHouseRoute final : public IAutomationLatentCommand {
  FAutomationTestBase* Test;
  double Deadline=FPlatformTime::Seconds()+480;
  float Next=0, Mark=0, SaveSanity=0;
- int32 Survey=0,Passage=0;
- int32 Step=0, Sub=0, Count=0, LoggedStep=-1, LoggedSub=-1;
+ int32 Survey=0,Passage=0,PortraitStep=0;
+ int32 Step=0, Sub=0, Count=0, LoggedStep=-1, LoggedSub=-1, Dial=0, Intro=0, Jour=0, Guilt=0;
  const bool Capture=FParse::Param(FCommandLine::Get(),TEXT("HSIICapture"));
  FKey Held;
  double ReleaseAt=0;
@@ -61,27 +61,52 @@ public:
   auto Item=[&](const TCHAR* Id)->const FHouseItem*{return P->Items.FindByPredicate([Id](const FHouseItem& I){return I.Id==Id;});};
   if(Step!=LoggedStep||Sub!=LoggedSub){UE_LOG(LogTemp,Display,TEXT("HSII route step %d.%d"),Step,Sub);LoggedStep=Step;LoggedSub=Sub;}
   switch(Step){
-   case 0: Check(P->Panel==1,TEXT("Main menu"));Tap(EKeys::Enter);break;
-   case 1: Check(P->Panel==2&&P->State->House,TEXT("House opening card"));Shot();Tap(EKeys::Enter);break;
+   case 0: Check(P->Panel==1,TEXT("Main menu"));P->GuiltPaused=true;Tap(EKeys::Enter);break;
+   case 1:
+    // The opening card, then the history questions (1), back out (Esc), and begin as a new player (Enter).
+    if(Intro==0){Check(P->Panel==2&&P->State->House&&P->HistStep==0,TEXT("House opening card"));Shot();Next+=0.5f;Intro=1;return false;}
+    if(Intro==1){Tap(EKeys::One);Intro=2;return false;}
+    if(Intro==2){Check(P->Panel==2&&P->HistStep==1,TEXT("History questions open"));Shot();Next+=0.5f;Intro=3;return false;}
+    if(Intro==3){Tap(EKeys::Escape);Intro=4;return false;}
+    if(Intro==4){Check(P->Panel==2&&P->HistStep==0,TEXT("Back to the opening card"));Tap(EKeys::Enter);Intro=5;return false;}
+    if(Intro==5){Check(P->Panel==2&&P->HistStep==AShopPawn::PhoneStep,TEXT("Phone choice"));Shot();Next+=0.5f;Intro=6;return false;}
+    Tap(EKeys::One);break;
    case 2:
-    if(Capture&&FParse::Param(FCommandLine::Get(),TEXT("HSIIRooms"))&&Survey<=56){
+    Check(P->Panel==0&&P->State->Handset==0&&FMath::IsNearlyEqual(P->Torch->OuterConeAngle,38.f)&&P->PhoneDrain==1.f,TEXT("The Corvid 7 is in hand"));
+    Check(P->State->Ending==TEXT("Free")&&P->State->School==TEXT("Willow")&&P->State->Festival==TEXT("Emma")&&P->State->Lost.Num()==4&&!P->State->HistoryHidden,TEXT("Default history for a new player"));
+    Check(P->Story.Fill(TEXT("[festival_survivor] and [survivor]"))==TEXT("Emma and Willow")&&P->Story.Fill(TEXT("festival_survivor"))==TEXT("Emma"),TEXT("Story fills in the survivors"));
+    {
+     const FStoryPlayer& St=P->Story;
+     Check(St.Test(TEXT("prior_ending == \"Free\" or prior_ending == \"Fin\""))&&!St.Test(TEXT("prior_ending == \"Execution\""))
+      &&St.Test(TEXT("\"Sam\" in lost"))&&!St.Test(TEXT("\"Willow\" in lost"))&&St.Test(TEXT("not \"Emma\" in lost"))
+      &&St.Test(TEXT("corrected and corroborated"))&&!St.Test(TEXT("composure < 45"))&&!St.Test(TEXT("hs_test"))
+      &&St.Test(TEXT("(radio_ready or shared) or survivor in (\"Willow\", \"Sam\")"))&&St.Test(TEXT("cause_Sam != \"\"")),
+      TEXT("Story conditions read the history"));
+    }
+    if(Capture&&FParse::Param(FCommandLine::Get(),TEXT("HSIIRooms"))&&Survey<=84){
      static const FVector2D Positions[]={{450,-35},{-735,175},{110,175},{310,180},{-480,-180},{-85,-185},{140,-155},
        {730,0},{-400,175},{95,180},{355,185},{-130,-180},{365,-360},{470,310}};
-     const int32 Index=Survey/4;
-     if(Survey==56){
+     const int32 Index=Survey/6;
+     // The tour shows the house as it is after four loops: every lost person's wall, the crooked hall, STAY.
+     if(Survey==0){P->State->Loops=4;P->ApplyGuilt(true);}
+     if(Survey==84){
       P->Torch->SetVisibility(false);P->StartHouse();Next+=.5f;
      }else if(Survey%2==0){
-      const bool Dark=Survey%4==2;
+      const bool Dark=Survey%6==4;
+      P->State->Rot=Survey%6==0?0.f:1.f;P->ApplyRot();
       P->State->LightsOn=Dark?0:1<<Index;P->Torch->SetVisibility(Dark);
       FVector Focus=P->Rooms[Index].Box.GetCenter();
       Focus.Z=Index==13?-230:Index>=7?450:110;
       if(Index==0||Index==7)Focus.X=-600;
       if(Index==6)Focus=FVector(650,HY-210,100);
+      // In the dark, the flashlight finds the words.
+      if(Dark)for(const FGuiltWall& G:P->GuiltWalls)if(G.Room==Index)Focus=G.At;
+      if(Dark&&Index==0&&P->HallScrawl)Focus=P->HallScrawl->GetActorLocation();
       StandLook(Positions[Index].X,Positions[Index].Y,Focus);
       Next+=1.2f;
      }else{
       Check(P->RoomAt(P->GetActorLocation())==Index,TEXT("Survey camera in room"));
-      Check(P->Rooms[Index].Lamp->IsVisible()==(Survey%4==1),TEXT("Survey lighting"));
+      Check(P->Rooms[Index].Lamp->IsVisible()==(Survey%6!=5),TEXT("Survey lighting"));
       Shot();
      }
      ++Survey;return false;
@@ -145,11 +170,48 @@ public:
     static const FPick Picks[]={{TEXT("photo"),-575,220},{TEXT("card"),-140,-470},{TEXT("key"),-700,120},{TEXT("pills_0"),-740,300},{TEXT("battery_0"),-500,-420}};
     if(Sub>0)Check(P->State->Taken.Contains(Picks[Sub-1].Id),FString(TEXT("Took "))+Picks[Sub-1].Id);
     if(Sub==1&&Capture)Shot();
+    // The key is locked in the basement cash box: a wrong code first, then the hour the phone rang.
+    if(Sub==2&&Dial<8){
+     static const FKey Codes[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Zero,EKeys::Four,EKeys::Zero,EKeys::Six};
+     if(Dial==0){Check(!P->State->BoxOpen&&Item(TEXT("key"))->Actor->IsHidden(),TEXT("Key hidden in the shut lockbox"));StandLook(-700,120,P->LockboxAt);}
+     if(Dial==4)Check(!P->State->BoxOpen,TEXT("Wrong code keeps the lockbox shut"));
+     if(Dial==7&&Capture){Shot();Next+=0.5f;}
+     Tap(Codes[Dial++]);return false;
+    }
+    if(Sub==2&&Dial==8){Check(P->State->BoxOpen&&!Item(TEXT("key"))->Actor->IsHidden(),TEXT("Lockbox opens at 0406"));Shot();Dial=9;}
     if(Sub<5){const auto* I=Item(Picks[Sub].Id);if(I){StandLook(Picks[Sub].X,Picks[Sub].Y,I->Pos);Tap(EKeys::E);}++Sub;return false;}
     Check(P->State->Pills==1,TEXT("Pills in pocket"));
+    Check(P->State->Spares==1,TEXT("Battery pack carried as a spare"));
+    // The journal's CARRYING list, then the screen at low sanity.
+    if(Jour==0){Tap(EKeys::I);Jour=1;return false;}
+    if(Jour==1){Check(P->Panel==7,TEXT("Journal open"));Shot();Next+=0.5f;Jour=2;return false;}
+    if(Jour==2){Tap(EKeys::I);Jour=3;return false;}
+    if(Jour==3){P->State->Sanity=15;Next+=1.5f;Jour=4;return false;}
+    if(Jour==4){Shot();Next+=0.5f;Jour=5;return false;}
     P->State->Sanity=30;Tap(EKeys::Q);break;}
    case 15:
-    Check(P->State->Pills==0&&FMath::IsNearlyEqual(P->State->Sanity,60.f,.5f),TEXT("Pills restore 30 sanity"));
+    if(Guilt==0){
+     Check(P->State->Pills==0&&FMath::IsNearlyEqual(P->State->Sanity,60.f,.5f),TEXT("Pills restore 30 sanity"));
+     Check(P->State->Rot>0.f&&P->State->Rot<1.f&&P->RotWalls.Num()==16&&P->RotStart.Num()==P->RotDecals.Num()&&P->RotDecals.Num()>42,TEXT("The house is rotting (walls and grime tracked)"));
+     // Four loops: every lost person's wall is written, and the hall says STAY.
+     P->State->Loops=4;P->ApplyGuilt(true);
+     int32 Shown=0,LitWrong=0;
+     for(const FGuiltWall& G:P->GuiltWalls){if(G.Actor&&G.Written)++Shown;if(G.Actor&&G.Actor->IsHidden()!=P->RoomLit(G.Room))++LitWrong;}
+     Check(P->GuiltWalls.Num()==P->State->Lost.Num()&&Shown==P->GuiltWalls.Num()&&P->HallScrawl&&!P->HallScrawl->IsHidden(),TEXT("Guilt walls and the hall's STAY after four loops"));
+     Check(LitWrong==0,TEXT("Guilt writing shows only in the dark"));
+     if(P->GuiltWalls.Num())StandLook(525,240,P->GuiltWalls[0].At);
+     Next+=.6f;Guilt=1;return false;
+    }
+    if(Guilt==1){Shot();Next+=.5f;Guilt=2;return false;}
+    if(Guilt==2){
+     // Back to none, then a real loop: from the hall into the kitchen.
+     P->State->Loops=0;P->ApplyGuilt(true);
+     int32 Shown=0;for(const FGuiltWall& G:P->GuiltWalls)if(G.Actor&&(G.Written||!G.Actor->IsHidden()))++Shown;
+     Check(Shown==0&&P->HallScrawl->IsHidden(),TEXT("No guilt walls before any loop"));
+     P->GuiltPaused=false;P->GuiltHere=0;StandLook(-575,300,P->Rooms[1].Switch);Next+=.4f;Guilt=3;return false;
+    }
+    Check(P->State->Loops==1,TEXT("Leaving the hall counts one loop"));
+    P->GuiltPaused=true;P->State->Loops=0;P->ApplyGuilt(true);
     StandLook(610,190,P->Rooms[3].Switch);Tap(EKeys::E);break;
    case 16:
     Check(P->RoomLit(3),TEXT("Living room light on"));
@@ -160,6 +222,11 @@ public:
     StandLook(420,250,FVector(420,HY-200,120));break;
    case 18:{
     // Every director event, in the lit living room facing the open hall, then the mirror upstairs.
+    if(Sub==18&&Capture&&PortraitStep<2){
+     if(PortraitStep==0){P->MirrorClock=0;P->MirrorFigure->SetActorHiddenInGame(true);Next+=1.7f;}
+     else{Check(P->ReflectionFear<.6f,TEXT("Expression settles after scare"));Shot();Next+=.25f;}
+     ++PortraitStep;return false;
+    }
     if(Sub==18){
      Check(P->Events>=16,TEXT("Director events fired"));
      Check(P->State->DeadBulbs>>3&1,TEXT("Bulb blew"));
@@ -176,8 +243,10 @@ public:
     if(Sub==15){Check(P->DoorPlug&&!P->DoorPlug->IsHidden()&&P->HDoors[4].Leaf->IsHidden(),TEXT("Study doorway gone"));
      StandLook(-450,300,FVector(-300,HY+300,450));}
     if(Sub==16){Check(P->MirrorFigure&&!P->MirrorFigure->IsHidden(),TEXT("Figure behind you in the mirror"));
-     StandLook(-450,300,P->MirrorAt);Next+=.2f;}
-    if(Sub==17){Check(P->MirrorSeen&&P->MirrorCam->bCaptureEveryFrame,TEXT("Mirror seen and capturing"));Shot();}
+     StandLook(-705,300,P->MirrorAt);Next+=.2f;}
+    if(Sub==17){Check(P->MirrorSeen&&P->MirrorCam->bCaptureEveryFrame,TEXT("Mirror seen and capturing"));
+     Check(P->Reflection&&!P->Reflection->IsHidden()&&P->ReflectionFear>.65f,TEXT("Reflection reacts to the apparition"));
+     Shot();}
     if(Fire){
      P->DirectorEvent(Sub==15?13:Sub);
      if(Sub==2)Check(P->HDoors[2].Target==0.f||P->LastEvent==2,TEXT("Slam"));

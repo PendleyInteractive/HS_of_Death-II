@@ -6,8 +6,11 @@ The output holds unpublished script text. It is git-ignored and must never be
 committed or pushed. Only this converter (no story text) lives in the repo.
 
 Supported Ren'Py subset: labels, character and narrator lines, centered text,
-menus (nested), jump/return, play/stop sound and music. Everything else
-(scene, show, with, pause, $ python, image, define, default) is skipped.
+menus (nested, with "if" conditions on options), if/elif/else blocks, simple
+assignments ($ name = "text" / number / True / False), $ collect("clue"),
+jump/return, play/stop sound and music. The game evaluates the conditions
+against the player's history. Everything else (scene, show, with, pause, other
+$ python, image, define, default) is skipped.
 Labels fall through to the next label in the same file, as in Ren'Py.
 """
 import json
@@ -21,7 +24,10 @@ SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "LocalSources", "
 DST = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "Unreal", "Content", "Story", "story.json")
 
 SAY = re.compile(r'^(?:(\w+)\s+)?"((?:[^"\\]|\\.)*)"\s*(?:with\s+\w+.*)?$')
-OPTION = re.compile(r'^"((?:[^"\\]|\\.)*)"(?:\s+if\s+.+)?\s*:\s*$')
+OPTION = re.compile(r'^"((?:[^"\\]|\\.)*)"(?:\s+if\s+(.+?))?\s*:\s*$')
+COND = re.compile(r'^(if|elif)\s+(.+?)\s*:\s*$')
+ASSIGN = re.compile(r'^\$\s*(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|-?\d+|True|False)\s*$')
+COLLECT = re.compile(r'^\$\s*collect\(\s*"(\w+)"\s*\)\s*$')
 PLAY = re.compile(r'^play\s+(sound|music|audio)\s+"([^"]+)"')
 DEFINE = re.compile(r'^define\s+(\w+)\s*=\s*Character\(\s*"([^"]*)"')
 
@@ -71,7 +77,10 @@ def parse_block(lines, i, base, speakers):
                 if ci == child and m:
                     i += 1
                     body, i = parse_block(lines, i, next_indent(lines, i, ci), speakers)
-                    options.append({"text": clean(m.group(1)), "ops": body})
+                    option = {"text": clean(m.group(1)), "ops": body}
+                    if m.group(2):
+                        option["if"] = m.group(2).strip()
+                    options.append(option)
                 else:  # menu caption or anything else at option level
                     i += 1
             # Drop development-only exits ("Back to the main menu" -> return).
@@ -80,6 +89,40 @@ def parse_block(lines, i, base, speakers):
                 ops.append(options[0]["ops"][0])
             elif options:
                 ops.append({"t": "menu", "options": options})
+            continue
+        m = COND.match(s)
+        if m and m.group(1) == "if":
+            branches = []
+            body, i = parse_block(lines, i, next_indent(lines, i, base), speakers)
+            branches.append({"if": m.group(2), "ops": body})
+            # elif / else at the same indent continue the chain.
+            while i < len(lines):
+                j = i
+                while j < len(lines) and (not lines[j].strip() or lines[j].lstrip().startswith("#")):
+                    j += 1
+                if j >= len(lines) or indent_of(lines[j]) != base:
+                    break
+                t = lines[j].strip()
+                e = COND.match(t)
+                if e and e.group(1) == "elif":
+                    body, i = parse_block(lines, j + 1, next_indent(lines, j + 1, base), speakers)
+                    branches.append({"if": e.group(2), "ops": body})
+                elif t == "else:":
+                    body, i = parse_block(lines, j + 1, next_indent(lines, j + 1, base), speakers)
+                    branches.append({"if": "", "ops": body})
+                    break
+                else:
+                    break
+            ops.append({"t": "if", "branches": branches})
+            continue
+        m = ASSIGN.match(s)
+        if m:
+            value = m.group(2)
+            ops.append({"t": "set", "name": m.group(1), "value": value[1:-1] if value.startswith('"') else value})
+            continue
+        m = COLLECT.match(s)
+        if m:
+            ops.append({"t": "collect", "name": m.group(1)})
             continue
         if s.startswith(("label ", "scene", "show ", "hide ", "with ", "pause", "window", "$", "image ", "default ", "init", "python", "call ", "voice ")):
             if s.startswith("pause"):

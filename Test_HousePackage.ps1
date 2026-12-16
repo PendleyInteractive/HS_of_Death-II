@@ -8,7 +8,7 @@ $start = Get-Date
 $out = Join-Path $PSScriptRoot ('Evidence\HouseSurvey-' + $start.ToString('yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $out | Out-Null
 $arguments = @('-unattended','-RenderOffscreen','-ForceRes','-HSIICapture','-HSIIRooms','-nosound','-NoSplash','-windowed',
- '-ResX=1280','-ResY=720','"-ExecCmds=Automation RunTests HSII;Quit"','"-TestExit=Automation Test Queue Empty"',
+ '-ResX=1920','-ResY=1080','"-ExecCmds=Automation RunTests HSII;Quit"','"-TestExit=Automation Test Queue Empty"',
  ('"-ReportExportPath=' + $out + '\Report"'), ('"-abslog=' + $out + '\Game.log"'))
 $process = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -Wait -WindowStyle Hidden
 $shots = @(Get-ChildItem -LiteralPath "$windows\HSII\Saved\Screenshots\Windows" -Filter '*.png' |

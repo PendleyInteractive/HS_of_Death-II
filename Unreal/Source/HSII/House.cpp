@@ -2,10 +2,12 @@
 // Sanity drains in the dark; light, candles and pills hold it. A director picks the next event from the
 // player's sanity and where they are; below 20 sanity the thing in the house hunts. Saves only at candles.
 #include "Shop.h"
+#include "RoomAging.h"
 #include "ShopRules.h"
 #include "Sound/SoundBase.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/AudioComponent.h"
@@ -13,6 +15,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Components/TextRenderComponent.h"
 
 int32 AShopPawn::RoomAt(const FVector& P) const{
  for(int32 i=0;i<Rooms.Num();++i)
@@ -33,9 +36,255 @@ bool AShopPawn::Lit(const FVector& P) const{
  return false;
 }
 
+float AShopPawn::HeartPulse() const{
+ if(!State||!State->House||State->Sanity>=35)return 0.f;
+ return FMath::Exp(-FMath::Max(0.f,.6f+State->Sanity/20.f-HeartClock)*9.f);
+}
+
+static const TCHAR* const HistEndings[]={TEXT("Free"),TEXT("Justice"),TEXT("Framed"),TEXT("Fin"),TEXT("Dream"),TEXT("Execution")};
+static const TCHAR* const HistSchool[]={TEXT("Jeremy"),TEXT("John"),TEXT("Sam"),TEXT("Willow")};
+static const TCHAR* const HistFestival[]={TEXT("Emma"),TEXT("Sandra")};
+
+static void HistoryLost(UShopSave* S,bool RandomCauses){
+ S->Lost.Reset();S->LostCause.Reset();
+ for(const TCHAR* N:HistSchool)if(S->School!=N)S->Lost.Add(N);
+ for(const TCHAR* N:HistFestival)if(S->Festival!=N)S->Lost.Add(N);
+ for(int32 i=0;i<S->Lost.Num();++i)S->LostCause.Add(RandomCauses?FMath::RandRange(0,2):i%3);
+}
+
+// The phones Ace can carry. None of these brands exist.
+struct FPhoneModel{const TCHAR* Name;const TCHAR* Line;float Light,Cone,Drain;};
+static const FPhoneModel Phones[]={
+ {TEXT("Corvid 7"),TEXT("a bright, narrow beam; an ordinary battery"),1.f,38.f,1.f},
+ {TEXT("Ostrel S"),TEXT("a wide beam that fills a room; drinks its battery"),.8f,54.f,1.4f},
+ {TEXT("Halden Mini"),TEXT("a dim beam; the battery lasts"),.62f,36.f,.6f},
+ {TEXT("Bramble Flip"),TEXT("an old flip phone: a weak little light, a battery for days"),.42f,30.f,.35f},
+};
+
+void AShopPawn::ApplyPhone(){
+ if(!State)return;
+ const FPhoneModel& M=Phones[FMath::Clamp(State->Handset,0,int32(UE_ARRAY_COUNT(Phones))-1)];
+ PhoneLight=M.Light;PhoneDrain=M.Drain;
+ Torch->SetOuterConeAngle(M.Cone);Torch->SetInnerConeAngle(M.Cone*.45f);
+ if(Handheld&&HandBody>=0&&PhoneBodies.IsValidIndex(State->Handset))Handheld->SetMaterial(HandBody,PhoneBodies[State->Handset]);
+}
+
+// ---- Guilt: the house changes while Ace isn't looking ------------------------------------------------------
+// The rooms the lost are written into, in the order of State->Lost, and what each failure says.
+static const int32 GuiltRooms[]={3,2,10,9,1,11};
+// Where on each room's far wall: clear of the windows (x 700) and the kitchen clock; in the dining room, over the painting.
+static const double GuiltX[]={430,-50,390,-60,-640,-200};
+// What the dead write, over and over, by how Ace failed them; and the line that is there when he looks again.
+static const TCHAR* GuiltLines[4][2]={
+ {TEXT("I WAITED"),TEXT("WHERE WERE YOU")},
+ {TEXT("YOU CHOSE THEM"),TEXT("WHY NOT ME")},
+ {TEXT("YOU WERE WRONG"),TEXT("YOU SAID IT WAS SAFE")},
+ {TEXT("SAY MY NAME"),TEXT("DO YOU REMEMBER ME")},
+};
+static const TCHAR* GuiltLate[4]={TEXT("YOU ARE STILL DECIDING"),TEXT("STAY WITH US"),TEXT("WRONG AGAIN"),TEXT("WE REMEMBER YOU")};
+static const TCHAR* GuiltRead[]={
+ TEXT("{0} waited for you. You were still deciding."),
+ TEXT("{0} heard you run to someone else."),
+ TEXT("{0} trusted your answer."),
+ TEXT("You can't remember how {0} died. The house can."),
+};
+
+AActor* AShopPawn::ScrawlActor(const FVector& At,const FRotator& Rot){
+ AActor* A=GetWorld()->SpawnActor<AActor>();
+ auto* Root=NewObject<USceneComponent>(A);A->SetRootComponent(Root);
+ Root->SetWorldLocationAndRotation(At,Rot);Root->RegisterComponent();
+ A->SetActorHiddenInGame(true);HouseActors.Add(A);
+ return A;
+}
+
+UTextRenderComponent* AShopPawn::ScrawlText(AActor* A,const FString& Text,const FVector& Local,float Roll,float Size,FColor Color){
+ // TextRender faces the actor's +X (into the room); local Y runs along the wall, Z up it.
+ auto* T=NewObject<UTextRenderComponent>(A);T->SetupAttachment(A->GetRootComponent());
+ T->SetText(FText::FromString(Text));T->SetTextRenderColor(Color);T->SetWorldSize(Size);
+ T->SetHorizontalAlignment(EHTA_Center);T->SetVerticalAlignment(EVRTA_TextCenter);
+ T->SetRelativeLocationAndRotation(Local,FRotator(0,0,Roll));T->SetCastShadow(false);T->RegisterComponent();
+ return T;
+}
+
+void AShopPawn::BuildGuilt(){
+ for(AActor* A:GuiltActors)if(A){HouseActors.Remove(A);A->Destroy();}
+ GuiltActors.Reset();GuiltWalls.Reset();
+ if(!HallLampKept&&Rooms.IsValidIndex(0)&&Rooms[0].Lamp){HallLampColor=Rooms[0].Lamp->GetLightColor();HallLampKept=true;}
+ GuiltFor=FString::Join(State->Lost,TEXT("|"))+FString::FromInt(State->LostCause.Num());
+ for(int32 k=0;k<State->Lost.Num()&&k<int32(UE_ARRAY_COUNT(GuiltRooms));++k){
+  FGuiltWall G;G.Room=GuiltRooms[k];G.Name=State->Lost[k];
+  G.Cause=State->LostCause.IsValidIndex(k)?FMath::Clamp(State->LostCause[k],0,3):3;
+  if(!Rooms.IsValidIndex(G.Room))continue;
+  const FBox& B=Rooms[G.Room].Box;
+  // The far wall of the room: +Y rooms face -Y, the office faces +Y.
+  const bool North=B.GetCenter().Y>HouseY;
+  G.At=FVector(GuiltX[k],North?B.Max.Y-13:B.Min.Y+13,B.Min.Z+215);
+  AActor* A=ScrawlActor(G.At,FRotator(0,North?-90.f:90.f,0));
+  FRandomStream R(406+k*31+G.Cause);
+  auto Ink=[&](int32 Lo,int32 Hi){const int32 V=R.RandRange(Lo,Hi);return FColor(V,V/7,V/9);};
+  // The same words, dozens of times, in every size and slant, crowding the wall.
+  const float NameW=G.Name.Len()*24.f;
+  for(int32 i=0;i<30;++i){
+   FVector P(0,R.FRandRange(-115,115),R.FRandRange(-105,95));
+   if(FMath::Abs(P.Z-25)<30&&FMath::Abs(P.Y)<NameW*.6f)P.Z+=P.Z>25?32:-32;
+   ScrawlText(A,GuiltLines[G.Cause][i%2],P,R.FRandRange(-14,14),R.FRandRange(6.5f,14.f),Ink(9,22));
+  }
+  // The name, gone over twice, and running.
+  ScrawlText(A,G.Name.ToUpper(),FVector(.3,0,25),-3,44,Ink(24,28));
+  ScrawlText(A,G.Name.ToUpper(),FVector(.5,2,23),-1.5f,44,Ink(14,18));
+  if(GuiltCube&&GuiltPaint)for(int32 d=0;d<11;++d){
+   auto* M=NewObject<UStaticMeshComponent>(A);M->SetupAttachment(A->GetRootComponent());
+   M->SetStaticMesh(GuiltCube);M->SetMaterial(0,GuiltPaint);M->SetCastShadow(false);M->bVisibleInRayTracing=false;M->SetReceivesDecals(false);M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+   const float Len=R.FRandRange(6,48),W=R.FRandRange(.5f,1.4f);
+   M->SetRelativeLocation(FVector(.2,R.FRandRange(-NameW*.45f,NameW*.45f),6-Len*.5f));M->SetRelativeScale3D(FVector(.003,W/100,Len/100));
+   M->RegisterComponent();
+  }
+  G.Late=ScrawlText(A,GuiltLate[G.Cause],FVector(.6,0,-62),5,30,FColor(64,6,4));G.Late->SetVisibility(false);
+  G.Actor=A;GuiltActors.Add(A);GuiltWalls.Add(G);
+ }
+ if(!HallScrawl){
+  // STAY, across the hall floor, read by anyone walking toward the front door.
+  HallScrawl=ScrawlActor(FVector(-150,HouseY,3),FRotator(90,0,0));
+  ScrawlText(HallScrawl,TEXT("STAY"),FVector(0,0,0),-4,95,FColor(46,6,5));
+  ScrawlText(HallScrawl,TEXT("STAY"),FVector(.4,3,-2),-2,95,FColor(32,4,3));
+ }
+}
+
+void AShopPawn::ApplyGuilt(bool Force){
+ // Bring the house in line with State->Loops. Force writes every wall due at once (loading a save, tests).
+ if(!State)return;
+ if(GuiltFor!=FString::Join(State->Lost,TEXT("|"))+FString::FromInt(State->LostCause.Num()))BuildGuilt();
+ for(int32 k=0;k<GuiltWalls.Num();++k)if(GuiltWalls[k].Actor){
+  FGuiltWall& G=GuiltWalls[k];
+  const bool Due=State->Loops>k;
+  if(!Due){G.Written=G.Away=G.LateShown=false;if(G.Late)G.Late->SetVisibility(false);}
+  else if(Force)G.Written=true;
+  G.Actor->SetActorHiddenInGame(!G.Written||RoomLit(G.Room));
+ }
+ // The hall: pictures hang crooked after one loop, the lamp turns the color of a wound after three, then STAY.
+ for(int32 i=0;i<HallFrames.Num();++i)if(HallFrames[i]&&HallFrameRot.IsValidIndex(i))
+  HallFrames[i]->SetActorRotation(HallFrameRot[i]+FRotator(0,0,State->Loops>=1?(i%2?7.f:-5.f):0.f));
+ if(Rooms.IsValidIndex(0)&&Rooms[0].Lamp)Rooms[0].Lamp->SetLightColor(State->Loops>=3?FLinearColor(1.f,.32f,.24f):HallLampColor);
+ if(HallScrawl)HallScrawl->SetActorHiddenInGame(State->Loops<4);
+}
+
+void AShopPawn::TickGuilt(const FVector& Me,const FVector& Eye,const FVector& Gaze){
+ if(!State)return;
+ if(GuiltFor!=FString::Join(State->Lost,TEXT("|"))+FString::FromInt(State->LostCause.Num()))ApplyGuilt(true);
+ // The writing is only there in the dark: switch the light on and the wall is clean.
+ for(const FGuiltWall& G:GuiltWalls)if(G.Actor){const bool Hide=!G.Written||RoomLit(G.Room);if(G.Actor->IsHidden()!=Hide)G.Actor->SetActorHiddenInGame(Hide);}
+ if(GuiltPaused)return;
+ const int32 Here=RoomAt(Me);
+ // Leaving the hall is a loop. The next wall is written while Ace's back is turned.
+ if(GuiltHere==0&&Here>=0&&Here!=0&&Here!=7){++State->Loops;HallRang=false;ApplyGuilt();}
+ if(Here>=0)GuiltHere=Here;
+ for(int32 k=0;k<GuiltWalls.Num();++k){
+  FGuiltWall& G=GuiltWalls[k];
+  if(!G.Actor||State->Loops<=k)continue;
+  if(!G.Written){if(Here!=G.Room)G.Written=true;continue;}
+  if(Here!=G.Room||RoomLit(G.Room))continue;
+  const float Look=FVector::DotProduct(Gaze,(G.At-Eye).GetSafeNormal());
+  const bool Reading=Look>.93f&&FVector::Dist(Eye,G.At)<700;
+  // Reading it: once per person.
+  if(!(State->Noticed&(1<<k))){
+   if(!Reading)continue;
+   State->Noticed|=1<<k;
+   Caption=FString::Format(GuiltRead[G.Cause],{G.Name});CaptionTime=4.f;
+   Cue(G.Cause==0?TEXT("clock_tick_tock_01"):TEXT("whisper_found"),G.At,.8f);
+   State->Sanity=FMath::Max(0.f,State->Sanity-4.f);State->Rot=FMath::Min(1.f,State->Rot+.01f);
+   continue;
+  }
+  // Looking away, then back: there is a line that was not there before, and someone behind him.
+  if(Look<.2f)G.Away=true;
+  if(G.Away&&!G.LateShown&&Reading){
+   G.LateShown=true;if(G.Late)G.Late->SetVisibility(true);
+   Cue(TEXT("whisper_found"),Eye-Gaze*140.f,1.f);Caption=TEXT("[Something whispers your name, right behind you]");CaptionTime=3.f;
+   State->Sanity=FMath::Max(0.f,State->Sanity-6.f);
+  }
+ }
+ // Two loops in, a phone rings in the hall. Ace's own is silent.
+ if(Here==0&&State->Loops>=2&&!HallRang){HallRang=true;Cue(TEXT("cellphone_ring"),FVector(600,HouseY,120),.7f);Caption=TEXT("[A phone rings in the hall. Yours is silent.]");CaptionTime=3.f;}
+}
+
+void AShopPawn::HistoryDefault(bool Random){
+ if(!State)return;
+ // Never played: a fixed history (the Free ending; Willow and Emma lived). Surprise me: all of it at random, kept from the player.
+ State->Ending=Random?HistEndings[FMath::RandRange(0,4)]:TEXT("Free");
+ State->School=Random?HistSchool[FMath::RandRange(0,3)]:TEXT("Willow");
+ State->Festival=Random?HistFestival[FMath::RandRange(0,1)]:TEXT("Emma");
+ State->HistoryHidden=Random;
+ HistoryLost(State,Random);
+ FillStoryVars();
+}
+
+TArray<FString> AShopPawn::HistoryOptions(FString& Question) const{
+ TArray<FString> O;
+ switch(HistStep){
+  case 1: Question=TEXT("Which ending did you reach in HS of Death?");
+   O={TEXT("Free  -  Ace is outside; Victor is still out there."),TEXT("Justice  -  a partial print gives the investigation a foothold."),
+      TEXT("Framed  -  Ace's invented evidence damaged the case."),TEXT("Fin  -  Ace finishes another telling, one room still left out."),
+      TEXT("What a Dream  -  Ace doubts parts of his memory, not the deaths."),TEXT("Execution  -  Ace is serving life without parole.")};break;
+  case 2: Question=TEXT("Who survived the school?");for(const TCHAR* N:HistSchool)O.Add(N);break;
+  case 3: Question=TEXT("Who survived the festival?");for(const TCHAR* N:HistFestival)O.Add(N);break;
+  case PhoneStep: Question=TEXT("Which phone is in your hand?");
+   for(const FPhoneModel& M:Phones)O.Add(FString::Printf(TEXT("%s  -  %s."),M.Name,M.Line));break;
+  default:
+   if(State&&State->Lost.IsValidIndex(HistStep-4)){
+    Question=FString::Printf(TEXT("How did %s die?"),*State->Lost[HistStep-4]);
+    O={TEXT("I took too long."),TEXT("I went to someone else."),TEXT("I made a mistake."),TEXT("I don't remember.")};
+   }
+ }
+ return O;
+}
+
+bool AShopPawn::HistoryPick(int32 Index){
+ if(!State)return true;
+ if(HistStep==PhoneStep){State->Handset=FMath::Clamp(Index,0,int32(UE_ARRAY_COUNT(Phones))-1);ApplyPhone();return true;}
+ if(HistStep==1)State->Ending=HistEndings[FMath::Clamp(Index,0,5)];
+ else if(HistStep==2)State->School=HistSchool[FMath::Clamp(Index,0,3)];
+ else if(HistStep==3){State->Festival=HistFestival[FMath::Clamp(Index,0,1)];HistoryLost(State,true);}
+ else if(State->LostCause.IsValidIndex(HistStep-4)&&Index<3)State->LostCause[HistStep-4]=Index;
+ State->HistoryHidden=false;
+ ++HistStep;
+ const bool Done=HistStep>=4+State->Lost.Num();
+ if(Done)FillStoryVars();
+ return Done;
+}
+
+void AShopPawn::FillStoryVars(){
+ if(!State)return;
+ Story.Vars.Add(TEXT("prior_ending"),State->Ending);
+ Story.Vars.Add(TEXT("survivor"),State->School);
+ Story.Vars.Add(TEXT("festival_survivor"),State->Festival);
+ Story.Vars.Add(TEXT("festival_full"),State->Festival==TEXT("Sandra")?TEXT("Sandra Whitcombe"):State->Festival);
+ Story.Vars.Add(TEXT("listener"),TEXT("Ryan"));
+ Story.Vars.Add(TEXT("lead_name"),State->Ending==TEXT("Execution")?TEXT("Ryan"):TEXT("Ace"));
+ Story.Vars.Add(TEXT("corrected"),State->Ending!=TEXT("Framed")?TEXT("True"):TEXT("False"));
+ Story.Vars.Add(TEXT("corroborated"),State->Ending!=TEXT("Dream")?TEXT("True"):TEXT("False"));
+ if(!Story.Vars.Contains(TEXT("composure")))Story.Vars.Add(TEXT("composure"),TEXT("100"));
+ // Who was lost and how: "lost" is |Jeremy|Sam|..., and cause_<Name> is slow / other / mistake.
+ FString Lost=TEXT("|");
+ static const TCHAR* const Causes[]={TEXT("slow"),TEXT("other"),TEXT("mistake")};
+ for(int32 i=0;i<State->Lost.Num();++i){
+  Lost+=State->Lost[i]+TEXT("|");
+  Story.Vars.Add(TEXT("cause_")+State->Lost[i],Causes[FMath::Clamp(State->LostCause.IsValidIndex(i)?State->LostCause[i]:0,0,2)]);
+ }
+ Story.Vars.Add(TEXT("lost"),Lost);
+}
+
+void AShopPawn::ApplyRot(){
+ if(!State)return;
+ const float R=FMath::Clamp(State->Rot,0.f,1.f);
+ // Clean wallpaper at first; by the end it is brown, sooty and the damp has spread everywhere.
+ const FLinearColor Aged(1.f-.38f*R,1.f-.4f*R,1.f-.5f*R);
+ for(int32 i=0;i<RotWalls.Num();++i)if(RotWalls[i])RotWalls[i]->SetVectorParameterValue(TEXT("Tint"),i<2?RotWallTint[i]*Aged:FMath::Lerp(RoomFinishes[i-2].Fresh,RoomFinishes[i-2].Old,FMath::SmoothStep(RoomFinishes[i-2].Onset,1.f,R)));
+ for(int32 i=0;i<RotDecals.Num();++i)if(RotDecals[i])RotDecals[i]->SetScalarParameterValue(TEXT("Opacity"),RotDecalOpacity[i]*(RotStart[i]<0?.45f+1.6f*R:1.55f*FMath::SmoothStep(RotStart[i],RotStart[i]+.2f,R)));
+ RotApplied=R;
+}
+
 void AShopPawn::StartHouse(){
  State->Chapter=1;State->MemoryStep=0;
- State->House=true;State->Sanity=100;State->Battery=100;State->Pills=0;State->Power=true;
+ State->House=true;State->Sanity=100;State->Battery=100;State->Pills=0;State->Spares=0;State->BoxOpen=false;State->Rot=0;State->Loops=0;State->Noticed=0;State->Power=true;
  State->Answered=State->FuseReset=State->Ended=false;State->Taken.Reset();State->LightsOn=0;State->DeadBulbs=0;
  // 4:06. You wake in the bedroom upstairs. The phone is ringing in the hall below.
  State->Position=FVector(650,HouseY+250,432);State->Yaw=-120;
@@ -47,11 +296,16 @@ void AShopPawn::StartHouse(){
 
 void AShopPawn::ApplyHouse(){
  // Bring the world in line with the save: lights, items, no hunt in progress, the player out of hiding.
- LockDigits=LockCount=Wheel=0;
+ LockDigits=LockCount=Wheel=0;BoxEntry.Empty();BoxWheel=0;
+ ApplyPhone();
+ GuiltHere=-1;HallRang=false;ApplyGuilt(true);
+ SearchRooms.Reset();ListenClock=-1;ListenCooldown=0;HuntedRooms=0;WasAlert=false;
  if(Haunting)EndHaunt(false);
  if(HideIndex>=0)Hide(-1);
  for(int32 i=0;i<Rooms.Num();++i)Rooms[i].SetOn(RoomLit(i));
- for(auto& I:Items)if(I.Actor)I.Actor->SetActorHiddenInGame(State->Taken.Contains(I.Id));
+ for(auto& I:Items)if(I.Actor)I.Actor->SetActorHiddenInGame(State->Taken.Contains(I.Id)||(I.Id==TEXT("key")&&!State->BoxOpen));
+ if(LockLid)LockLid->SetActorHiddenInGame(State->BoxOpen);
+ ApplyRot();
  if(Peeker)Peeker->SetActorHiddenInGame(true);
  ResetEvents();
  SetActorLocation(State->Position,false,nullptr,ETeleportType::TeleportPhysics);
@@ -72,8 +326,16 @@ FString AShopPawn::Journal() const{
    if(I)T+=FString::Printf(TEXT("\n     %s  the %s"),State->Taken.Contains(Id)?TEXT("[x]"):TEXT("[  ]"),*I->Name);
   }
  }
- T+=FString::Printf(TEXT("\n\nPills  %d        Phone  %d%%"),State->Pills,FMath::RoundToInt(State->Battery));
- T+=TEXT("\nQ / LB   take pills        F / Y   torch (hold: overload)        E / A   use");
+ // What you carry.
+ T+=TEXT("\n\nCARRYING");
+ T+=FString::Printf(TEXT("\n-  %s phone, %d%% charged"),Phones[FMath::Clamp(State->Handset,0,int32(UE_ARRAY_COUNT(Phones))-1)].Name,FMath::RoundToInt(State->Battery));
+ T+=FString::Printf(TEXT("\n-  pills  x%d"),State->Pills);
+ T+=FString::Printf(TEXT("\n-  battery packs  x%d  (of 3)"),State->Spares);
+ for(const TCHAR* Id:{TEXT("photo"),TEXT("card"),TEXT("key")}){
+  const FHouseItem* I=Items.FindByPredicate([Id](const FHouseItem& X){return X.Id==Id;});
+  if(I&&State->Taken.Contains(Id))T+=TEXT("\n-  the ")+I->Name;
+ }
+ T+=TEXT("\n\nQ / LB   take pills     R / RB   swap in a battery     F / Y   flashlight (hold: overload)     E / A   use");
  T+=TEXT("\nCandles are the only safe places. Rest by one to save.");
  return T;
 }
@@ -161,6 +423,7 @@ void AShopPawn::DirectorEvent(int32 Kind){
   case 13: // Behind you, in the mirror only. Elsewhere, water drips upstairs and a whisper follows.
    if(MirrorFigure&&Here==8){
     FVector At=Me+(Me-MirrorAt).GetSafeNormal2D()*110;At.Z=Me.Z-92;
+    At.Y+=43; // Keep the apparition visible over the reflected shoulder.
     MirrorFigure->SetActorLocationAndRotation(At,FRotator(0,180,0));MirrorFigure->SetActorHiddenInGame(false);
     if(MirrorGlow)MirrorGlow->SetIntensity(140);
     MirrorClock=6;MirrorSeen=false;Hurt(3);
@@ -225,6 +488,33 @@ void AShopPawn::TickEvents(float Dt,const FVector& Eye,const FVector& Gaze){
  }
  const bool InBathroom=RoomAt(Eye-FVector(0,0,64))==8&&Panel==0;
  if(MirrorCam&&MirrorCam->bCaptureEveryFrame!=InBathroom)MirrorCam->bCaptureEveryFrame=InBathroom;
+ if(Reflection&&MirrorCam){
+  Reflection->SetActorHiddenInGame(!InBathroom);
+  if(InBathroom){
+   const float Time=GetWorld()->GetTimeSeconds();
+   const float Dist=FMath::Max(55.f,float(Eye.X-MirrorAt.X));
+   MirrorCam->FOVAngle=FMath::Clamp(float(2.*FMath::RadiansToDegrees(FMath::Atan(35./Dist))),12.f,65.f);
+   const float Alarm=MirrorSeen&&MirrorClock>0?1.f:Haunting?.82f:.46f*(1.f-State->Sanity/100.f);
+   ReflectionFear=FMath::FInterpTo(ReflectionFear,Alarm,Dt,Alarm>ReflectionFear?10.f:2.f);
+   const float Blink=FMath::Clamp(FMath::Abs(FMath::Fmod(Time,3.81f)-.12f)/.095f,.04f,1.f);
+   const float Aperture=Blink*(.8f+.55f*ReflectionFear);
+   const FRotator Look=Gaze.Rotation();
+   Reflection->SetActorLocationAndRotation(Eye,FRotator(-Look.Pitch,Look.Yaw-180.,0));
+   for(int32 K=0;K<ReflectionEyes.Num();++K){
+    FVector S=ReflectionEyes[K]->GetRelativeScale3D();
+    S.Z=(K%3==2?.0043:.021)*Aperture;
+    ReflectionEyes[K]->SetRelativeScale3D(S);
+    if(K%3==2)ReflectionEyes[K]->SetVisibility(Blink>.45f);
+   }
+   for(int32 K=0;K<2;++K){
+    const int Sign=K?1:-1;
+    ReflectionBrows[K]->SetRelativeLocationAndRotation({-9,Sign*3.7,2.65+ReflectionFear*1.7},
+      FRotator(0,0,Sign*(3.+ReflectionFear*22.)));
+   }
+   ReflectionMouth->SetRelativeScale3D({.01,.04-.009*ReflectionFear,
+    .0045+ReflectionFear*(.028+.004*FMath::Sin(Time*6.f))});
+  }else ReflectionFear=0;
+ }
  if(MirrorClock>0&&MirrorFigure){
   MirrorClock-=Dt;
   if(!MirrorSeen&&Facing(MirrorAt)>.85f){
@@ -282,6 +572,7 @@ void AShopPawn::StartHaunt(){
  HuntDestination=-1;HuntPath.Reset();HuntStep=0;
  if(Ghost)Ghost->SetActorHiddenInGame(true);
  Haunting=true;HauntClock=0;Chasing=false;HeardClock=0;StunClock=-1;
+ SearchRooms.Reset();SearchLinger=0;ListenClock=-1;ListenCooldown=0;HuntedRooms=0;WasAlert=false;
  // The hunter routes through the study doorway: a plastered-over door comes back first.
  if(DoorGone>0&&DoorPlug&&HDoors.IsValidIndex(4)){DoorGone=0;DoorPlug->SetActorHiddenInGame(true);DoorPlug->SetActorEnableCollision(false);HDoors[4].Leaf->SetActorHiddenInGame(false);HDoors[4].Leaf->SetActorEnableCollision(true);}
  for(auto& R:Rooms)R.SetOn(false);
@@ -291,7 +582,15 @@ void AShopPawn::StartHaunt(){
 void AShopPawn::EndHaunt(bool Survived){
  Haunting=false;Chasing=false;SinceHunt=0;
  if(Ghost){Ghost->SetActorHiddenInGame(true);Ghost->SetActorLocation(FVector(0,HouseY,-5000));}
- if(Survived&&State){State->Sanity=FMath::Min(100.f,State->Sanity+15);Message=TEXT("It's gone. For now.");Notice=3;Whisper(TEXT("survived"),GetActorLocation()+FVector(0,0,300));}
+ ListenClock=-1;SearchRooms.Reset();
+ if(Survived&&State){
+  State->Sanity=FMath::Min(100.f,State->Sanity+15);Whisper(TEXT("survived"),GetActorLocation()+FVector(0,0,300));
+  // The rooms it walked through stay dark until you switch them back on.
+  const bool Darkened=(State->LightsOn&HuntedRooms)!=0;
+  State->LightsOn&=~HuntedRooms;
+  Message=Darkened?TEXT("It's gone. Every room it walked through is dark."):TEXT("It's gone. For now.");Notice=3;
+ }
+ HuntedRooms=0;
 }
 
 void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
@@ -299,6 +598,9 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  const FVector Me=GetActorLocation();
  const FVector Eye=Me+FVector(0,0,64);
  const FVector Gaze=C->GetControlRotation().Vector();
+ // The house rots while Ace stays in it: fully, in about twenty-five minutes of play.
+ if(Panel==0){State->Rot=FMath::Min(1.f,State->Rot+Dt/1500.f);if(FMath::Abs(State->Rot-RotApplied)>.01f)ApplyRot();}
+ if(Panel==0)TickGuilt(Me,Eye,Gaze);
  auto Facing=[&](const FVector& At){return FVector::DotProduct(Gaze,(At-Eye).GetSafeNormal());};
  auto Near=[&](const FVector& At,double R){return FVector::Dist2D(Me,At)<R&&FMath::Abs(Me.Z-At.Z)<200;};
  const float Speed=GetVelocity().Size2D();
@@ -315,8 +617,8 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
 
  // The phone torch runs on battery. It stutters when nearly flat.
  if(Torch->IsVisible()&&TorchBurst<=0){
-  State->Battery=ShopRules::Battery(State->Battery,true,Dt);
-  Torch->SetIntensity(State->Battery<15&&!Steady&&FMath::Sin(GetWorld()->GetTimeSeconds()*23)>.6f?1300.f:7800.f);
+  State->Battery=ShopRules::Battery(State->Battery,true,Dt*PhoneDrain);
+  Torch->SetIntensity((State->Battery<15&&!Steady&&FMath::Sin(GetWorld()->GetTimeSeconds()*23)>.6f?1300.f:7800.f)*PhoneLight);
   if(State->Battery<=0){Torch->SetVisibility(false);Message=TEXT("The phone dies in your hand.");Notice=2.5f;}
  }
  if(Torch->IsVisible()&&State->Battery<=0)Torch->SetVisibility(false);
@@ -332,6 +634,10 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
  PP.SceneFringeIntensity=.35f+(Fear>.55f?(Fear-.55f)*9.f*Calm:0.f);
  PP.bOverride_ColorSaturation=true;
  const float Sat=1.f-Fear*.65f;PP.ColorSaturation=FVector4(Sat,Sat,Sat,1);
+ // At low sanity the edges of the view close in with each heartbeat and the colour drains toward a sick, cold cast.
+ PP.VignetteIntensity+=(Steady?0.f:HeartPulse())*.35f;
+ const float Cold=FMath::Pow(Fear,1.5f)*Calm;
+ PP.bOverride_SceneColorTint=true;PP.SceneColorTint=FLinearColor(1.f-.17f*Cold,1.f-.03f*Cold,1.f-.09f*Cold);
  HeartClock-=Dt;
  if(State->Sanity<35&&HeartClock<=0){
   Cue(State->Sanity<15?TEXT("heartbeat_fast"):TEXT("heartbeat_slow"),Eye);
@@ -362,20 +668,55 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
   else{Message=TEXT("No pills left.");Notice=1.5f;}
  }
 
+ // A spare battery pack, swapped in by hand.
+ if(Hit(EKeys::R)||Hit(EKeys::Gamepad_RightShoulder)){
+  if(State->Spares<=0){Message=TEXT("No battery packs.");Notice=1.5f;}
+  else if(State->Battery>=95){Message=TEXT("The phone is nearly full.");Notice=1.5f;}
+  else{--State->Spares;State->Battery=FMath::Min(100.f,State->Battery+50.f);Message=FString::Printf(TEXT("You swap in a battery pack. %d left."),State->Spares);Notice=2;Cue(TEXT("click"),Eye);}
+ }
+
  // Interactions, nearest purpose first.
  bool Done=false;
  auto Offer=[&](const FString& Text)->bool{if(Done)return false;HousePrompt=Text;Done=true;return Use;};
  if(Hidden){
-  if(Offer(TEXT("E  leave the wardrobe        hold RMB  hold your breath")))Hide(-1);
+  if(Offer(TEXT("E  leave the closet        hold RMB  hold your breath")))Hide(-1);
  }else{
   for(int32 i=0;i<HideSpots.Num()&&!Done;++i)
-   if(Near(HideSpots[i].Enter,85)&&Facing(HideSpots[i].Inside+FVector(0,0,40))>.5f&&Offer(TEXT("E  hide in the wardrobe"))){Hide(i);return;}
+   if(Near(HideSpots[i].Enter,85)&&Facing(HideSpots[i].Inside+FVector(0,0,40))>.5f&&Offer(TEXT("E  hide in the closet"))){Hide(i);return;}
+  // The lockbox: four wheels. Type the digits, or turn a wheel with Up / Down and confirm with E.
+  if(!State->BoxOpen&&!Done&&Near(LockboxAt,130)&&Facing(LockboxAt)>.5f){
+   Done=true;
+   static const FKey DigitKeys[]={EKeys::Zero,EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
+   int32 Entered=-1;
+   for(int32 d=0;d<10;++d)if(Hit(DigitKeys[d]))Entered=d;
+   if(Hit(EKeys::Up)||Hit(EKeys::Gamepad_DPad_Up))BoxWheel=(BoxWheel+1)%10;
+   if(Hit(EKeys::Down)||Hit(EKeys::Gamepad_DPad_Down))BoxWheel=(BoxWheel+9)%10;
+   if(Use)Entered=BoxWheel;
+   if(Entered>=0){
+    BoxEntry.AppendInt(Entered);BoxWheel=0;Cue(TEXT("clock_tick_tock_01"),LockboxAt);
+    if(BoxEntry.Len()==4){
+     if(BoxEntry==TEXT("0406")){
+      State->BoxOpen=true;if(LockLid)LockLid->SetActorHiddenInGame(true);
+      for(auto& K:Items)if(K.Id==TEXT("key")&&K.Actor)K.Actor->SetActorHiddenInGame(false);
+      Cue(TEXT("thud_01"),LockboxAt,1.3f);Message=TEXT("The wheels catch and the lid springs. The meter key is inside.");Notice=3;
+     }else{
+      State->Sanity=FMath::Max(0.f,State->Sanity-2);State->Rot=FMath::Min(1.f,State->Rot+.02f);Cue(TEXT("door_close"),LockboxAt,1.6f);
+      Message=TEXT("The wheels spin back to zero.");Notice=2;
+     }
+     BoxEntry.Empty();
+    }
+   }
+   if(!State->BoxOpen)HousePrompt=FString::Printf(TEXT("A steel cash box. Scratched into the lid:  WHEN IT CALLS\n%s[%d]%s     0-9, or Up / Down and E"),
+    *BoxEntry,BoxWheel,*FString::ChrN(3-BoxEntry.Len(),TEXT('_')));
+  }
   for(auto& I:Items){
    if(Done||State->Taken.Contains(I.Id)||!Near(I.Pos,120)||Facing(I.Pos)<.6f)continue;
+   if(I.Id==TEXT("key")&&!State->BoxOpen)continue;
+   if(I.Kind==1&&State->Spares>=3){Offer(TEXT("Your pockets are full of battery packs."));continue;}
    if(Offer(TEXT("E  take the ")+I.Name)){
     State->Taken.Add(I.Id);if(I.Actor)I.Actor->SetActorHiddenInGame(true);
     if(I.Kind==0){++State->Pills;Message=TEXT("Pills. Q to take them.");}
-    else if(I.Kind==1){State->Battery=FMath::Min(100.f,State->Battery+40.f);Message=TEXT("You clip the battery pack to the phone.");}
+    else if(I.Kind==1){++State->Spares;Message=TEXT("A battery pack. R to swap it into the phone.");}
     else Message=FString::Printf(TEXT("The %s. It is warm, as if someone has been holding it."),*I.Name);
     Notice=2.5f;Cue(TEXT("click"),I.Pos);
    }
@@ -484,7 +825,23 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
    if(Sees){Chasing=true;LastHeard=Feet;HeardClock=2.f;}else if(HeardClock<=0)Chasing=false;
    const bool Alert=Chasing||HeardClock>0;
    const int32 Here=RoomAt(GP+FVector(0,0,92));
-   const int32 Target=RoomAt((Alert?LastHeard:Feet)+FVector(0,0,92));
+   if(Rooms.IsValidIndex(Here))HuntedRooms|=1<<Here;
+   // Lost you: search the three rooms nearest where it last heard you, lingering in each, before it drifts back.
+   if(WasAlert&&!Alert){
+    SearchRooms.Reset();SearchLinger=0;
+    TArray<TPair<double,int32>> ByDistance;
+    for(int32 i=0;i<Rooms.Num();++i){
+     const FVector Centre=Rooms[i].Box.GetCenter();
+     if(FMath::Abs(Centre.Z-LastHeard.Z-92)<250)ByDistance.Add({FVector::Dist2D(Centre,LastHeard),i});
+    }
+    ByDistance.Sort([](const TPair<double,int32>& First,const TPair<double,int32>& Second){return First.Key<Second.Key;});
+    for(int32 i=0;i<ByDistance.Num()&&SearchRooms.Num()<3;++i)SearchRooms.Add(ByDistance[i].Value);
+   }
+   WasAlert=Alert;
+   if(Alert)SearchRooms.Reset();
+   if(!Alert&&SearchRooms.Num()&&Here==SearchRooms[0]&&(SearchLinger+=Dt)>2.5f){SearchRooms.RemoveAt(0);SearchLinger=0;}
+   const bool Searching=!Alert&&SearchRooms.Num()>0;
+   const int32 Target=Searching?SearchRooms[0]:RoomAt((Alert?LastHeard:Feet)+FVector(0,0,92));
    // Finish the current passage before retargeting, even when the player changes floors.
    while(!HuntPath.IsEmpty()&&FVector::Dist(GP,HuntPath[0])<3)HuntPath.RemoveAt(0);
    if(HuntPath.IsEmpty()&&Rooms.IsValidIndex(Target)&&Here!=Target)PlanHunt(Here,Target);
@@ -492,11 +849,30 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
    FVector Goal=Routed?HuntPath[0]:(Alert?LastHeard:Feet);
    if(!Routed&&!Alert&&Rooms.IsValidIndex(Target)){
     const FBox& B=Rooms[Target].Box;
-    Goal.X=FMath::Clamp(Feet.X+FMath::Sin(HauntClock*.7f)*250,B.Min.X+45,B.Max.X-45);
-    Goal.Y=FMath::Clamp(Feet.Y+FMath::Cos(HauntClock*.5f)*250,B.Min.Y+45,B.Max.Y-45);
+    const FVector Around=Searching?B.GetCenter():Feet;
+    Goal.X=FMath::Clamp(Around.X+FMath::Sin(HauntClock*.7f)*250,B.Min.X+45,B.Max.X-45);
+    Goal.Y=FMath::Clamp(Around.Y+FMath::Cos(HauntClock*.5f)*250,B.Min.Y+45,B.Max.Y-45);
+   }
+   // It heard you in here: it stops outside your hiding place and listens. Hold your breath until it moves on.
+   ListenCooldown-=Dt;
+   if(Hidden&&Alert&&Here==RoomAt(Me)&&Gap<320&&ListenClock<0&&ListenCooldown<=0&&StunClock<0){
+    ListenClock=0;Message=TEXT("It stops right outside. Hold your breath.");Notice=2.5f;Whisper(TEXT("hidden"),GP+FVector(0,0,190));WhisperClock=0;
+   }
+   if(ListenClock>=0){
+    ListenClock+=Dt;
+    if(!Hidden){ListenClock=-1;}
+    else if(Gasping||(ListenClock>1.2f&&!Holding)){
+     Hide(-1);EndHaunt(false);Whisper(TEXT("death"),Eye);Die(TEXT("It heard you breathing."));return;
+    }else if(ListenClock>=3.5f){
+     ListenClock=-1;ListenCooldown=10;HeardClock=0;Chasing=false;WasAlert=false;
+     SearchRooms.Reset();
+     for(int32 i=0;i<Rooms.Num()&&SearchRooms.Num()<2;++i)
+      if(i!=Here&&FMath::Abs(Rooms[i].Box.GetCenter().Z-GP.Z-92)<250)SearchRooms.Add(i);
+     Message=TEXT("Its steps move away.");Notice=2;
+    }
    }
    bool Waiting=false;
-   if(StunClock<0){
+   if(StunClock<0&&ListenClock<0){
     for(auto& Leaf:HDoors){
      const FVector Mid=Leaf.Hinge+(Leaf.Closed==0?FVector(0,43,0):FVector(43,0,0));
      if(FVector::Dist(GP,Mid)>105)continue;
@@ -530,7 +906,7 @@ void AShopPawn::TickHouse(float Dt,APlayerController* C,bool Use){
    WasChasing=Chasing;
    StalkerCue-=Dt;
    if(Gap<600&&StalkerCue<=0){Cue(Alert?TEXT("heartbeat_fast"):TEXT("breathing"),Alert?Eye:GP+FVector(0,0,150));StalkerCue=1.3f;}
-   if(StunClock<0&&ShopRules::Caught(Gap)&&(Sees||(Hidden&&Alert&&Here==RoomAt(Me)))){
+   if(StunClock<0&&ListenClock<0&&ShopRules::Caught(Gap)&&(Sees||(Hidden&&Gasping&&Here==RoomAt(Me)))){
     if(Hidden)Hide(-1);
     EndHaunt(false);Whisper(TEXT("death"),Eye);Die(TEXT("It found you."));return;
    }

@@ -29,6 +29,25 @@ public:
  UPROPERTY() float Sanity=100.f;
  UPROPERTY() float Battery=100.f;
  UPROPERTY() int32 Pills=0;
+ // Spare battery packs carried (up to three), and whether the basement lockbox has been opened.
+ UPROPERTY() int32 Spares=0;
+ UPROPERTY() bool BoxOpen=false;
+ // The player's history from HS of Death: the ending, who survived the school and the festival, and how each of the others died
+ // (0 too slow, 1 went to someone else, 2 a mistake). Set on the opening card; the dead are the ones who come back.
+ UPROPERTY() FString Ending=TEXT("Free");
+ UPROPERTY() FString School=TEXT("Willow");
+ UPROPERTY() FString Festival=TEXT("Emma");
+ UPROPERTY() TArray<FString> Lost;
+ UPROPERTY() TArray<int32> LostCause;
+ UPROPERTY() bool HistoryHidden=false;
+ // Which phone Ace carries (AShopPawn::Phones): its flashlight and battery.
+ UPROPERTY() int32 Handset=0;
+ // The house rearranges itself around Ace's guilt: Loops counts how often he has left the hall,
+ // Noticed which of the lost people's walls he has stood and read.
+ UPROPERTY() int32 Loops=0;
+ UPROPERTY() int32 Noticed=0;
+ // How far the house has rotted, 0..1: it creeps up while Ace stays, and failures push it on (walls darken, grime spreads).
+ UPROPERTY() float Rot=0.f;
  UPROPERTY() bool Power=true;
  UPROPERTY() bool Answered=false;
  UPROPERTY() bool FuseReset=false;
@@ -64,6 +83,8 @@ struct FHouseRoom {
 struct FHouseDoor { AActor* Leaf=nullptr; FVector Hinge; float Closed=0, Swing=90, Open=0, Target=0, Speed=4; };
 struct FHouseItem { FString Id, Name; FVector Pos; AActor* Actor=nullptr; int32 Kind=0; }; // 0 pills, 1 battery, 2 key item
 struct FHideSpot { FVector Enter, Inside; float Yaw=0; };
+// One lost person's wall. Actor (kept alive by GuiltActors) holds the writing; Late is the line that appears after Ace looks away.
+struct FGuiltWall { int32 Room=0, Cause=0; FString Name; FVector At=FVector::ZeroVector; AActor* Actor=nullptr; class UTextRenderComponent* Late=nullptr; bool Written=false, Away=false, LateShown=false; };
 // A clickable menu area drawn by the HUD last frame: a click acts as Key; Row (if set) is the row or choice it selects.
 struct FMenuHit { FBox2D Box; FKey Key; int32 Row=-1; };
 UCLASS()
@@ -203,6 +224,46 @@ public:
  bool RoomLit(int32 Index) const;
  float FuseClock=0.f, EndClock=0.f;
  int32 LockDigits=0,LockCount=0,Wheel=0;
+ // The basement lockbox that keeps the meter key. Its code is the hour the phone rang.
+ FVector LockboxAt=FVector::ZeroVector; UPROPERTY() TObjectPtr<AActor> LockLid; FString BoxEntry; int32 BoxWheel=0;
+ // The hunter: rooms left to search after it loses you, time spent in the current one, listening outside a closet,
+ // and the rooms it has passed through (their lights stay off after the hunt).
+ TArray<int32> SearchRooms; float SearchLinger=0.f, ListenClock=-1.f, ListenCooldown=0.f; int32 HuntedRooms=0; bool WasAlert=false;
+ // 1 on each heartbeat at low sanity, decaying to 0 (drives the screen pulse).
+ float HeartPulse() const;
+ // The history questions on the opening card. 0: the first question, 1 ending, 2 school, 3 festival, 4+ how each one died,
+ // PhoneStep: which phone Ace carries.
+ int32 HistStep=0;
+ static constexpr int32 PhoneStep=100;
+ // The handset in view, its body slot, a body finish per phone, and the chosen phone's light and drain.
+ UPROPERTY() TObjectPtr<class UStaticMeshComponent> Handheld;
+ int32 HandBody=-1;
+ UPROPERTY() TArray<TObjectPtr<class UMaterialInterface>> PhoneBodies;
+ float PhoneLight=1.f, PhoneDrain=1.f;
+ void ApplyPhone();
+ // Guilt shifts (House.cpp): each lost person's name and failure appears on a wall of a room while Ace is
+ // elsewhere, one more each time he leaves the hall; the hall itself changes on every loop.
+ TArray<FGuiltWall> GuiltWalls; UPROPERTY() TArray<TObjectPtr<AActor>> GuiltActors; bool HallLampKept=false; FString GuiltFor; int32 GuiltHere=-1; bool HallRang=false, GuiltPaused=false; // paused: the route tests hold it still
+ UPROPERTY() TArray<TObjectPtr<AActor>> HallFrames; TArray<FRotator> HallFrameRot;
+ UPROPERTY() TObjectPtr<AActor> HallScrawl; FLinearColor HallLampColor=FLinearColor::White;
+ void BuildGuilt();
+ void ApplyGuilt(bool Force=false);
+ void TickGuilt(const FVector& Me,const FVector& Eye,const FVector& Gaze);
+ AActor* ScrawlActor(const FVector& At,const FRotator& Rot);
+ class UTextRenderComponent* ScrawlText(AActor* A,const FString& Text,const FVector& Local,float Roll,float Size,FColor Color);
+ UPROPERTY() TObjectPtr<class UStaticMesh> GuiltCube; UPROPERTY() TObjectPtr<class UMaterialInterface> GuiltPaint;
+ void HistoryDefault(bool Random);
+ TArray<FString> HistoryOptions(FString& Question) const;
+ bool HistoryPick(int32 Index);
+ void FillStoryVars();
+ // The decay: wall materials and grime decals with their clean values, re-tinted as State->Rot changes.
+ UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> RotWalls;
+ TArray<FLinearColor> RotWallTint;
+ UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> RotDecals;
+ TArray<float> RotDecalOpacity;
+ TArray<float> RotStart;
+ float RotApplied=-1.f;
+ void ApplyRot();
  void TickMemory(APlayerController* C,bool Use);
  UPROPERTY() TObjectPtr<class UAudioComponent> FloorTone;
  UPROPERTY() TObjectPtr<class UAudioComponent> Dread;
@@ -231,6 +292,11 @@ public:
  UPROPERTY() TObjectPtr<AActor> MirrorFigure;
  UPROPERTY() TObjectPtr<class UPointLightComponent> MirrorGlow;
  FVector MirrorAt=FVector::ZeroVector;
+ UPROPERTY() TObjectPtr<AActor> Reflection;
+ UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> ReflectionEyes;
+ UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> ReflectionBrows;
+ UPROPERTY() TObjectPtr<UStaticMeshComponent> ReflectionMouth;
+ float ReflectionFear=0;
  float MirrorClock=0;
  bool MirrorSeen=false;
  // 14: the study doorway is plastered over while you are not looking, and comes back later.

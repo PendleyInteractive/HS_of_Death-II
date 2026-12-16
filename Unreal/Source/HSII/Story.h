@@ -16,6 +16,11 @@ struct FStoryPlayer {
  TArray<TArray<TSharedPtr<FJsonValue>>> OptionOps;
  TArray<FString> Sounds, Music;
  bool StopMusic=false;
+ // Values for [name] in lines and for dynamic speakers (who survived, the listener's name, ...).
+ TMap<FString,FString> Vars;
+ FString Fill(const FString& In) const;
+ // Evaluates a Ren'Py condition (==, !=, <, >, <=, >=, and, or, not, in, parentheses) against Vars. Unknown names are false.
+ bool Test(const FString& Condition) const;
 
  bool Load();
  bool Has(const FString& Name) const;

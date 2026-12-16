@@ -1,4 +1,5 @@
 #include "Shop.h"
+#include "RoomAging.h"
 #include "ShopRules.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/Texture2D.h"
@@ -81,7 +82,7 @@ void AShopPawn::Cue(FName Name,FVector Where,float Pitch){
  else if(Name==TEXT("clock_chime"))Caption=TEXT("[Chime]");
  else if(Name==TEXT("cellphone_ring"))Caption=TEXT("[Phone ringing]");
  else if(Name==TEXT("static_burst"))Caption=TEXT("[Television static]");
- else if(Name==TEXT("door_close"))Caption=TEXT("[A door slams somewhere in the flat]");
+ else if(Name==TEXT("door_close"))Caption=TEXT("[A door slams somewhere in the apartment]");
  else if(Name==TEXT("chair_squeaky"))Caption=TEXT("[A chair scrapes]");
  else if(Name==TEXT("breathing"))Caption=TEXT("[Breathing, not yours]");
  else if(Name==TEXT("stinger_slam"))Caption=TEXT("[Bang]");
@@ -297,8 +298,24 @@ void AShopPawn::BeginPlay(){
    M->SetStaticMesh(Cube);M->SetMaterial(0,Mat);M->SetRelativeLocation(Pos);M->SetRelativeRotation(FRotator(-20,-12,8));
    M->SetRelativeScale3D(Size);M->RegisterComponent();
   };
-  Hold({30,13,-15},{.012,.075,.15},Ink);
-  Hold({29.3,13,-15},{.004,.066,.13},Paint({.055,.11,.14},.65f,.045f));
+  // The modelled handset (Tools/blender/house_detail.py) when imported; two boxes otherwise.
+  if(UStaticMesh* Handset=FPackageName::DoesPackageExist(TEXT("/Game/Env/PropsPH/SM_Phone"))?LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Env/PropsPH/SM_Phone.SM_Phone")):nullptr){
+   auto Held=NewObject<UStaticMeshComponent>(this);
+   Held->SetupAttachment(View);Held->SetCollisionEnabled(ECollisionEnabled::NoCollision);Held->SetCastShadow(false);
+   Held->SetStaticMesh(Handset);Held->SetRelativeLocation({30,14,-17});Held->SetRelativeRotation(FRotator(-20,-12,8));
+   const auto& HeldSlots=Handset->GetStaticMaterials();
+   for(int32 i=0;i<HeldSlots.Num();++i){
+    const FString Slot=HeldSlots[i].MaterialSlotName.ToString();
+    if(Slot.StartsWith(TEXT("Screen")))Held->SetMaterial(i,Paint({.012f,.014f,.02f},.05f));
+    if(Slot.StartsWith(TEXT("Body")))HandBody=i;
+   }
+   // Body finishes for the phones (House.cpp, Phones): graphite, slate blue, cream, oxblood.
+   PhoneBodies={Paint({.03f,.03f,.032f},.35f),Paint({.05f,.07f,.1f},.3f),Paint({.55f,.5f,.42f},.45f),Paint({.22f,.035f,.03f},.4f)};
+   Held->RegisterComponent();Handheld=Held;
+  }else{
+   Hold({30,13,-15},{.012,.075,.15},Ink);
+   Hold({29.3,13,-15},{.004,.066,.13},Paint({.055,.11,.14},.65f,.045f));
+  }
  }
  Box({100,460,48},{.42,.42,.96},Ink,Drum);
  Person(nullptr,{100,460,0},Wood);
@@ -433,6 +450,8 @@ void AShopPawn::BeginPlay(){
   M->SetStaticMesh(Mesh);M->SetReceivesDecals(false);
   const auto& Slots=Mesh->GetStaticMaterials();
   for(int32 i=0;i<Slots.Num();++i){
+   // Nanite cannot draw glass or other blended materials: such a mesh renders through the regular path.
+   if(Slots[i].MaterialInterface&&IsTranslucentBlendMode(Slots[i].MaterialInterface->GetBlendMode()))M->bDisallowNanite=true;
    const FString Slot=Slots[i].MaterialSlotName.ToString();
    UMaterialInterface* Mat=nullptr;
    for(const auto& O:Over)if(Slot.StartsWith(O.Key))Mat=O.Value;
@@ -568,7 +587,12 @@ void AShopPawn::BeginPlay(){
  // The second Poly Haven set (Unreal/import_polyhaven.py) dresses the house as lived in; without it the modelled props stay.
  const bool Lived=FPackageName::DoesPackageExist(TEXT("/Game/Env/PropsPH/SM_CRT"));
  // Photographed 2K surfaces (Poly Haven, CC0): warm taupe paint downstairs, faded beige upstairs.
- auto PaperG=Surface(TEXT("PHPaint"),{.74,.66,.58},260),PaperU=Surface(TEXT("PHBeige"),{.86,.82,.76},240);
+ // Old wallpaper on every wall above ground (Poly Haven decrepit_wallpaper, CC0): warm downstairs, colder upstairs.
+ // Both are re-tinted as the house rots (ApplyRot).
+ const FLinearColor PaperGTint(1.05f,.95f,.82f),PaperUTint(.82f,.86f,.84f);
+ auto PaperG=Surface(TEXT("PHWallpaper"),PaperGTint,190),PaperU=Surface(TEXT("PHWallpaper"),PaperUTint,170);
+ RotWalls.Reset();RotWallTint.Reset();RotDecals.Reset();RotDecalOpacity.Reset();RotStart.Reset();RotApplied=-1;
+ for(auto [Mat,Tint]:{TPair<UMaterialInstanceDynamic*,FLinearColor>{PaperG,PaperGTint},{PaperU,PaperUTint}})if(Mat){RotWalls.Add(Mat);RotWallTint.Add(Tint);}
  auto Parquet=Surface(TEXT("PHParquet"),{.8,.72,.66},180),Laminate=Surface(TEXT("PHLaminate"),{.85,.8,.74},200);
  auto WhiteTile=Surface(TEXT("PHWhiteTile"),{.92,.92,.9},120,.6f),KitchenTile=Surface(TEXT("PHKitchenTile"),{.9,.88,.84},150);
  auto RugRed=Surface(TEXT("PHCarpet"),{.75,.25,.2},120),RugBlue=Surface(TEXT("PHCarpet"),{.3,.36,.55},120);
@@ -576,7 +600,10 @@ void AShopPawn::BeginPlay(){
  auto Rug=Surface(TEXT("PHCarpet"),{1,1,1},200),HTiles=Surface(TEXT("PHTile"),{1,1,1},170);
  auto Cellar=Surface(TEXT("PHConcrete"),{.85,.85,.85},300),CellarWall=Surface(TEXT("PHCellarWall"),{.8,.8,.78},260);
  // A wall from (X0,Y0) to (X1,Y1) in local coordinates, 20 thick, H tall from Z.
+ struct FWallRun{FVector A,B;};
+ TArray<FWallRun> Runs;
  auto Seg=[&](double X0,double Y0,double X1,double Y1,double Z,UMaterialInterface* M,double H=320.){
+  Runs.Add({V(X0,Y0,Z),V(X1,Y1,Z+H)});
   const double LX=FMath::Abs(X1-X0),LY=FMath::Abs(Y1-Y0);
   if(LX<1&&LY<1)return;
   if(H==320 && Z>=0){
@@ -589,14 +616,27 @@ void AShopPawn::BeginPlay(){
   // Coved plaster cornice where every wall above ground meets its ceiling (full walls and the lintels over doorways).
   if((H==320||H==105)&&Z>=0)
    if(auto* Crown=Prop(TEXT("SM_Cornice"),V((X0+X1)/2,(Y0+Y1)/2,Z+H),LX>LY?90:0,{1,FMath::Max(LX,LY)/100,1},false))HouseActors.Add(Crown);
+  // A moulded dado rail at 92 cm on every full wall above ground (it stops at the doorways, as rails do).
+  if(H==320&&Z>=0)
+   if(auto* Rail=Prop(TEXT("SM_DadoRail"),V((X0+X1)/2,(Y0+Y1)/2,Z+92),LX>LY?90:0,{1,FMath::Max(LX,LY)/100,1},false)){
+    Rail->FindComponentByClass<UStaticMeshComponent>()->SetCastShadow(true);HouseActors.Add(Rail);
+   }
   HouseActors.Add(Box(V((X0+X1)/2,(Y0+Y1)/2,Z+H/2),{FMath::Max(LX,20.)/100,FMath::Max(LY,20.)/100,H/100},M));
+ };
+ // Moulded architraves, linings, plinth and corner blocks round a doorway (Tools/blender/house_detail.py).
+ bool Cased=false;
+ auto Casing=[&](FVector At,float Yaw,double Z){
+  if(Z<0)return;
+  if(AActor* A=Prop(TEXT("SM_DoorCasing"),At,Yaw,FVector(1),false)){
+   A->FindComponentByClass<UStaticMeshComponent>()->SetCastShadow(true);HouseActors.Add(A);Cased=true;
+  }
  };
  // Walls along x (at local y) and along y (at local x) with 100 cm doorways, lintel above 215 cm.
  auto WallX=[&](double Y,double X0,double X1,double Z,UMaterialInterface* M,TArray<double> Doors){
-  double At=X0;for(double D:Doors){Seg(At,Y,D-50,Y,Z,M);Seg(D-50,Y,D+50,Y,Z+215,M,105);At=D+50;}Seg(At,Y,X1,Y,Z,M);
+  double At=X0;for(double D:Doors){Seg(At,Y,D-50,Y,Z,M);Seg(D-50,Y,D+50,Y,Z+215,M,105);Casing(V(D,Y,Z),90,Z);At=D+50;}Seg(At,Y,X1,Y,Z,M);
  };
  auto WallY=[&](double X,double Y0,double Y1,double Z,UMaterialInterface* M,TArray<double> Doors){
-  double At=Y0;for(double D:Doors){Seg(X,At,X,D-50,Z,M);Seg(X,D-50,X,D+50,Z+215,M,105);At=D+50;}Seg(X,At,X,Y1,Z,M);
+  double At=Y0;for(double D:Doors){Seg(X,At,X,D-50,Z,M);Seg(X,D-50,X,D+50,Z+215,M,105);Casing(V(X,D,Z),0,Z);At=D+50;}Seg(X,At,X,Y1,Z,M);
  };
  auto Slab=[&](double X0,double X1,double Y0,double Y1,double Top,double T,UMaterialInterface* M){
   HouseActors.Add(Box(V((X0+X1)/2,(Y0+Y1)/2,Top-T/2),{(X1-X0)/100,(Y1-Y0)/100,T/100},M));
@@ -615,6 +655,13 @@ void AShopPawn::BeginPlay(){
   Slab(-850,290,-600,600,Top,10,M);Slab(290,850,-100,600,Top,10,M);Slab(290,850,-600,-300,Top,10,M);
  }
  Slab(-850,850,-600,600,680,20,HPlaster);
+ // Painted ceilings: a flat-colour skin under each (the triplanar scan's normal reads upward on a downward face, so
+ // the plaster stayed black however it was lit).
+ {
+  UMaterialInterface* Ceiling=Paint({.8f,.78f,.73f},.85f);
+  Slab(-850,290,-600,600,320,.5,Ceiling);Slab(290,850,-100,600,320,.5,Ceiling);Slab(290,850,-600,-300,320,.5,Ceiling);
+  Slab(-850,850,-600,600,660,.5,Ceiling);
+ }
  Slab(200,850,100,600,340.6,.6,Rug);Slab(-300,200,100,600,340.6,.6,Rug);Slab(-850,-300,100,600,340.6,.6,KitchenTile);
  Slab(-850,0,-600,-100,340.6,.6,Laminate); // office
  // Tiled to shoulder height in the bathroom (lower under its window), a splashback over the kitchen counter.
@@ -633,6 +680,25 @@ void AShopPawn::BeginPlay(){
  WallX(100,-850,850,340,PaperU,{-575,-50,525});WallX(-100,-850,0,340,PaperU,{-400});
  WallY(-300,100,600,340,PaperU,{});WallY(200,100,600,340,PaperU,{});WallY(0,-600,-100,340,PaperU,{});
  WallX(-300,290,850,340,PaperU,{});WallY(290,-600,-300,340,PaperU,{-450});
+ // The cellar service lines pass above head height, clear of the stair opening.
+ auto PipeFinish=Paint({.27f,.105f,.052f},.55f);
+ auto JointFinish=Paint({.32f,.34f,.31f},.42f);
+ auto Pipe=[&](double X,double Y,double Z,double Radius,double Length,bool Across){
+  auto* A=Box(V(X,Y,Z),{Radius*.02,Radius*.02,Length*.01},Across?PipeFinish:JointFinish,Drum,false);
+  if(Across)A->SetActorRotation(FRotator(90,0,0));
+  HouseActors.Add(A);
+ };
+ for(double Y:{-58.,-88.}){
+  Pipe(0,Y,-66,9,1678,true);
+  for(double X:{-800.,-500.,-200.,100.,400.,700.}){
+   Pipe(X,Y,-49,3,43,false);
+   HouseActors.Add(Box(V(X,Y,-66),{.055,.22,.22},JointFinish,nullptr,false));
+  }
+ }
+ for(double X:{-300.,300.}){
+  Pipe(X+26,0,-181,8,314,false);
+  for(double Z:{-280.,-176.,-72.})Pipe(X+26,0,Z,10,7,false);
+ }
  // Basement walls and pillars.
  WallX(-600,-850,850,-340,CellarWall,{});WallX(600,-850,850,-340,CellarWall,{});WallY(-850,-600,600,-340,CellarWall,{});WallY(850,-600,600,-340,CellarWall,{});
  for(double X:{-300.,300.})HouseActors.Add(Box(V(X,0,-180),{.3,.3,3.2},Cellar));
@@ -646,7 +712,7 @@ void AShopPawn::BeginPlay(){
  auto Room=[&](const TCHAR* Name,FBox B,FVector LampAt,FVector Switch,bool Pendant=true,FBox B2=FBox(ForceInit)){
   FHouseRoom R;R.Name=Name;R.Box=B;R.Box2=B2;R.Switch=Switch;
   R.Lamp=Lamp(LampAt,FLinearColor(1,.72,.42),2200,950);R.Lamp->SetVisibility(false);
-  if(Pendant){
+  if(Pendant&&!Put(TEXT("SM_CeilingRose"),LampAt+FVector(0,0,19.5),0,FVector(1),false)){
    HouseActors.Add(Box(LampAt+FVector(0,0,19),{.48,.48,.022},Ivory,Drum,false));
    HouseActors.Add(Box(LampAt+FVector(0,0,17),{.32,.32,.022},HPlaster,Drum,false));
   }
@@ -655,21 +721,21 @@ void AShopPawn::BeginPlay(){
  };
  auto RB=[&](double X0,double X1,double Y0,double Y1,double Z0,double Z1){return FBox(V(X0,Y0,Z0),V(X1,Y1,Z1));};
  const double G0=-20,G1=330,U0=330,U1=690,B0=-360,B1=-20;
- Room(TEXT("hall"),RB(-850,850,-100,100,G0,G1),V(300,0,300),V(780,88,130));
+ Room(TEXT("hallway"),RB(-850,850,-100,100,G0,G1),V(300,0,300),V(780,88,130));
  Room(TEXT("kitchen"),RB(-850,-300,100,600,G0,G1),V(-575,350,300),V(-505,112,130));
  Room(TEXT("dining room"),RB(-300,200,100,600,G0,G1),V(-50,350,300),V(20,112,130));
  Room(TEXT("living room"),RB(200,850,100,600,G0,G1),V(525,350,300),V(595,112,130));
- Room(TEXT("utility room"),RB(-850,-400,-600,-100,G0,G1),V(-625,-350,300),V(-555,-112,130));
+ Room(TEXT("laundry room"),RB(-850,-400,-600,-100,G0,G1),V(-625,-350,300),V(-555,-112,130));
  Room(TEXT("study"),RB(-400,0,-600,-100,G0,G1),V(-200,-350,300),V(-130,-112,130));
  Room(TEXT("stairwell"),RB(0,850,-600,-100,G0,G1),V(450,-350,300),V(12,-150,130));
- Room(TEXT("landing"),RB(-850,850,-100,100,U0,U1),V(150,0,640),V(250,88,470),true,RB(0,290,-600,-100,U0,U1));
+ Room(TEXT("upstairs hall"),RB(-850,850,-100,100,U0,U1),V(150,0,640),V(250,88,470),true,RB(0,290,-600,-100,U0,U1));
  Room(TEXT("bathroom"),RB(-850,-300,100,600,U0,U1),V(-575,350,640),V(-505,112,470));
  Room(TEXT("child's room"),RB(-300,200,100,600,U0,U1),V(-50,350,640),V(20,112,470));
  Room(TEXT("bedroom"),RB(200,850,100,600,U0,U1),V(525,350,640),V(595,112,470));
  Room(TEXT("office"),RB(-850,0,-600,-100,U0,U1),V(-425,-350,640),V(-330,-112,470));
- Room(TEXT("box room"),RB(290,850,-600,-300,U0,U1),V(570,-450,640),V(302,-380,470));
+ Room(TEXT("storage room"),RB(290,850,-600,-300,U0,U1),V(570,-450,640),V(302,-380,470));
  Room(TEXT("basement"),RB(-850,850,-600,600,B0,B1),V(0,0,-60),V(700,-588,-210),false);
- Rooms.Last().Lamp->SetAttenuationRadius(1600);Rooms.Last().Lamp->SetLightColor(FLinearColor(.85,.9,1));
+ Rooms.Last().Lamp->SetAttenuationRadius(1600);Rooms.Last().Lamp->SetIntensity(7000);Rooms.Last().Lamp->SetLightColor(FLinearColor(.85,.9,1));
  for(const auto& R:Rooms){
   const bool EndWall=R.Switch.X==12||R.Switch.X==302;
   HouseActors.Add(Box(R.Switch,EndWall?FVector(.028,.12,.17):FVector(.12,.028,.17),Ivory,nullptr,false));
@@ -689,10 +755,48 @@ void AShopPawn::BeginPlay(){
   // The masks are painted faint so one texture serves light and heavy marks; the strength per kind is set here.
   const float Strength=FCString::Strcmp(Tex,TEXT("T_GrimeSmudge"))==0?3.f:FCString::Strcmp(Tex,TEXT("T_GrimeStain"))==0?1.7f:1.6f;
   M->SetScalarParameterValue(TEXT("Opacity"),Opacity*Strength);
+  RotDecals.Add(M);RotDecalOpacity.Add(Opacity*Strength);RotStart.Add(-1.f);
   D->SetDecalMaterial(M);D->DecalSize=FVector(6,W/2,H/2);D->SetFadeScreenSize(0.f);
   D->SetWorldLocationAndRotation(At,(-Normal).Rotation());D->RegisterComponent();
   HouseActors.Add(Holder);
  };
+ // Clip finish sheets to actual wall runs so opposite sides can age independently.
+ check(Rooms.Num()==UE_ARRAY_COUNT(RoomFinishes));
+ for(int32 I=0;I<Rooms.Num();++I){
+  const auto& F=RoomFinishes[I];
+  Rooms[I].Lamp->SetLightColor(F.Bulb);
+  auto* RoomSkin=Surface(F.Surface,F.Fresh,F.Scale);
+  RotWalls.Add(RoomSkin);RotWallTint.Add(F.Fresh);
+  auto Dress=[&](const FBox& Bounds){
+   if(!Bounds.IsValid)return;
+   for(const auto& Run:Runs){
+    const int32 Axis=Run.A.X==Run.B.X?0:1,Along=1-Axis;
+    const double Wall=Run.A[Axis];
+    if(Wall!=Bounds.Min[Axis]&&Wall!=Bounds.Max[Axis])continue;
+    const double Lo=FMath::Max(Run.A[Along],Bounds.Min[Along]);
+    const double Hi=FMath::Min(Run.B[Along],Bounds.Max[Along]);
+    if(Hi<=Lo||
+       (Run.A.Z+Run.B.Z)*.5<=Bounds.Min.Z)continue;
+    if((Run.A.Z+Run.B.Z)*.5>=Bounds.Max.Z)continue;
+    FVector Center=(Run.A+Run.B)*.5,Size(.24,.24,Run.B.Z-Run.A.Z);
+    Center[Axis]+=Wall==Bounds.Min[Axis]?10.16:-10.16;
+    Center[Along]=(Lo+Hi)*.5;Size[Along]=Hi-Lo;
+    // Keep the original bath tiles and kitchen backsplash exposed.
+    if(I==8||(I==1&&Axis==1&&Wall==Bounds.Max.Y)){
+     const double Bottom=FMath::Max(Run.A.Z,I==8?490.:150.);
+     Center.Z=(Bottom+Run.B.Z)*.5;Size.Z=Run.B.Z-Bottom;
+    }
+    if(Size.Z>0)HouseActors.Add(Box(Center,Size/100.,RoomSkin,nullptr,false));
+   }
+  };
+  Dress(Rooms[I].Box);Dress(Rooms[I].Box2);
+  for(int32 J=0;J<3;++J){
+   const FVector At=F.Origin+F.Step*J;
+   const int32 Before=RotDecals.Num();
+   Grime(F.Mask,V(At.X,At.Y,At.Z),F.Normal,F.Width,F.Height,.74f,F.Old*.46f);
+   if(RotDecals.Num()>Before)RotStart.Last()=F.Onset+J*.19f;
+  }
+ }
  // Years of hands around every light switch.
  for(const auto& R:Rooms){
   const double LY=R.Switch.Y-HouseY;
@@ -735,7 +839,7 @@ void AShopPawn::BeginPlay(){
    HouseActors.Add(Box(D.Hinge+Axis*(43+Along)+FVector(0,0,Height),
     Side?FVector(.27,Width,Tall):FVector(Width,.27,Tall),Ivory,nullptr,false));
   };
-  Trim(-53,107.5,.08,2.15);Trim(53,107.5,.08,2.15);Trim(0,219,1.14,.08);
+  if(!Cased){Trim(-53,107.5,.08,2.15);Trim(53,107.5,.08,2.15);Trim(0,219,1.14,.08);}
  }
  // A half-cleared breakfast table and a pile of worn hardbacks.
  for(double X:{-595.,-547.}){
@@ -743,9 +847,14 @@ void AShopPawn::BeginPlay(){
   HouseActors.Add(Box(V(X,322,82),{.092,.092,.105},HPlaster,Drum,false));
   HouseActors.Add(Box(V(X,322,87.3),{.078,.078,.003},Ink,Drum,false));
  }
+ // Cloth hardbacks in old binding colours: oxblood, bottle green, navy, faded tan.
+ auto PagesAged=Paint({.4f,.34f,.24f},.9f);
+ static const FLinearColor Bindings[]={{.2f,.035f,.03f},{.04f,.11f,.06f},{.035f,.05f,.12f},{.32f,.22f,.12f}};
  for(int k=0;k<4;++k){
-  auto* Book=Box(V(-64+k*1.4,344,77.5+k*3.6),{.25,.17,.035},k%2?Rust:Coat,nullptr,false);
-  Book->SetActorRotation(FRotator(0,k*7-12,0));HouseActors.Add(Book);
+  AActor* Book=Prop(TEXT("SM_Hardback"),V(-64+k*1.4,344,75.9+k*3.6),k*7-12+180,FVector(1),false,{{TEXT("Cover"),Paint(Bindings[k],.8f)},{TEXT("Pages"),PagesAged}});
+  if(Book)Book->FindComponentByClass<UStaticMeshComponent>()->SetCastShadow(true);
+  else{Book=Box(V(-64+k*1.4,344,77.5+k*3.6),{.25,.17,.035},k%2?Rust:Coat,nullptr,false);Book->SetActorRotation(FRotator(0,k*7-12,0));}
+  HouseActors.Add(Book);
  }
  for(int k=0;k<3;++k){
   auto* Page=Box(V(-18+k*2,360,76+k*.18),{.21,.295,.0015},Ivory,nullptr,false);
@@ -753,10 +862,14 @@ void AShopPawn::BeginPlay(){
  }
  Put(TEXT("SM_Door"),V(838,0,0),180);
  // Windows onto the night street: the sash frame stands proud of the wall face, the pane shows the street.
- UMaterialInterface* NightPane=Picture(StreetArt,.05f);
- auto Window=[&](double X,double Y,double Z,float Yaw){
+ // Dark night glass: the street is unlit, so the panes show reflections and the moon's cold light, not a picture.
+ UMaterialInterface* NightPane=Paint({.012f,.015f,.024f},.04f,.15f);
+ auto Window=[&](double X,double Y,double Z,float Yaw,bool Radiator=false){
   const FVector In=FRotator(0,Yaw,0).Vector();
   if(AActor* A=Prop(TEXT("SM_Window"),V(X,Y,Z)+In*6,Yaw,{1,1.35f,.85f},true,{{TEXT("Glass"),NightPane}}))HouseActors.Add(A);
+  // A column radiator under the sill, on its pipe.
+  if(Radiator)
+   if(AActor* Rad=Put(TEXT("SM_Radiator"),V(X,Y,Z-38)+In*9,Yaw,FVector(1),false))Rad->FindComponentByClass<UStaticMeshComponent>()->SetCastShadow(true);
   // Condensation has run from the sill for years.
   Grime(TEXT("T_GrimeStreak"),V(X,Y,Z)+FVector(0,0,48),In,130,62,.75f);
   // Heavy drapes on a pole, stopping just under the sill.
@@ -771,7 +884,8 @@ void AShopPawn::BeginPlay(){
   Moon->SetCastShadows(true);Moon->SetVolumetricScatteringIntensity(3.f);Moon->RegisterComponent();
   HouseActors.Add(Holder);
  };
- Window(700,590,38,-90);Window(-80,-590,38,90);Window(700,590,378,-90);Window(-575,590,378,-90);Window(-425,-590,378,90);Window(-840,350,38,0);
+ // Radiators where nothing stands under the sill (the living-room lamp table, the bath and the office desk do).
+ Window(700,590,38,-90);Window(-80,-590,38,90,true);Window(700,590,378,-90,true);Window(-575,590,378,-90);Window(-425,-590,378,90);Window(-840,350,38,0,true);
  // Furniture, ground floor.
  if(FPackageName::DoesPackageExist(TEXT("/Game/Env/Props/SM_ValveRadio")))
   Put(TEXT("SM_ValveRadio"),V(-575,556,90),-90,FVector(1),false);
@@ -779,13 +893,16 @@ void AShopPawn::BeginPlay(){
  Put(TEXT("SM_Table"),V(-575,320,0),0);Put(TEXT("SM_Chair"),V(-660,320,0),0);Put(TEXT("SM_Chair"),V(-490,320,0),180);
  Put(TEXT("SM_Table"),V(-50,350,0),90);Put(TEXT("SM_Chair"),V(-50,265,0),90);Put(TEXT("SM_Chair"),V(-50,435,0),-90);
  // Framed pictures that can come off the wall (director event 12). Each faces into the room (-y).
+ auto Gilt=Paint({.16f,.1f,.04f},.38f);
  auto Frame=[&](FVector At,FVector Size,UMaterialInterface* Mat,double FloorZ){
   AActor* A=Box(At,Size,Mat,nullptr,false);
   // Dark moulding behind the print, carried with it when it falls.
-  Box(At+FVector(0,2,0),Size+FVector(.06,.005,.06),Ink,nullptr,false)->AttachToActor(A,FAttachmentTransformRules::KeepWorldTransform);
+  Box(At+FVector(0,2.5,0),Size+FVector(.12,.03,.12),Gilt,nullptr,false)->AttachToActor(A,FAttachmentTransformRules::KeepWorldTransform);
   HouseActors.Add(A);Frames.Add(A);FrameRest.Add(A->GetActorTransform());FrameFall.Add(-1);FrameFloor.Add(FloorZ);
  };
- Frame(V(-50,588,170),{.9,.02,.6},Picture(HomeArt,.35f),0);
+ // Original oil paintings (Tools/textures/paintings.py); the old story art only if they are missing.
+ auto Painting=[&](const TCHAR* N,UTexture2D* Else){UTexture2D* T=LoadObject<UTexture2D>(nullptr,*FString::Printf(TEXT("/Game/Env/Paintings/%s.%s"),N,N));return T?T:Else;};
+ Frame(V(-50,588,170),{.9,.02,.68},Picture(Painting(TEXT("T_Painting_Dusk"),HomeArt),.035f),0);
  Put(TEXT("SM_Sofa"),V(525,540,0),-90);
  if(Lived){
   Put(TEXT("SM_TVConsole"),V(815,330,0),180);Put(TEXT("SM_CRT"),V(812,330,80),180);
@@ -795,7 +912,7 @@ void AShopPawn::BeginPlay(){
  Put(TEXT("SM_Landline"),V(650,80,0),-90);
  // Photographed decor (only when imported; Put skips a missing prop).
  if(FPackageName::DoesPackageExist(TEXT("/Game/Env/PropsPH/SM_GrandfatherClock"))){
-  Put(TEXT("SM_GrandfatherClock"),V(330,572,0),-90);
+  Put(TEXT("SM_GrandfatherClock"),V(245,572,0),-90);
   Put(TEXT("SM_SideTable"),V(680,560,0),-90);
   Put(TEXT("SM_WallClock"),V(-450,592,200),-90,FVector(1),false);
   Put(TEXT("SM_RockingChair"),V(-560,-390,0),40);
@@ -804,8 +921,8 @@ void AShopPawn::BeginPlay(){
   Put(TEXT("SM_Cabinet"),V(-650,-572,340),90);
   if(!Lived)for(const FVector& At:{V(680,560,55),V(790,488,402),V(-245,385,402)})Put(TEXT("SM_OilLamp"),At,0,FVector(1),false);
  }
- Frame(V(-300,88,170),{.8,.02,.5},Picture(FlatArt,.3f),0);
- Frame(V(-230,88,510),{.6,.02,.8},Picture(KitchenArt,.25f),340);
+ Frame(V(-300,88,170),{.8,.02,.6},Picture(Painting(TEXT("T_Painting_Lighthouse"),FlatArt),.035f),0);
+ Frame(V(-230,88,510),{.6,.02,.45},Picture(Painting(TEXT("T_Painting_Path"),KitchenArt),.035f),340);
  // A lived-in house (second Poly Haven set): lamps on the rooms' switches, and the clutter of people living here.
  if(Lived){
   // A lamp lit with room Room: a warm, shadowed pool around it, and a shade that glows while it is on.
@@ -819,7 +936,24 @@ void AShopPawn::BeginPlay(){
    L->SetVisibility(false);
    if(Rooms.IsValidIndex(Room)){Rooms[Room].Extra.Add(L);if(Shade)Rooms[Room].Shades.Add(Shade);}
   };
-  auto Bit=[&](const TCHAR* Name,FVector At,float Yaw){Put(Name,At,Yaw,FVector(1),false);};
+  auto Bit=[&](const TCHAR* Name,FVector At,float Yaw)->AActor*{return Put(Name,At,Yaw,FVector(1),false);};
+  // Paint for the guilt writing's drips (House.cpp, BuildGuilt).
+  GuiltCube=Cube;GuiltPaint=Paint({.022f,.002f,.0015f},1.f);
+  // A scanned picture frame with one of the house's paintings in it (its own artwork renders black).
+  auto Hang=[&](const TCHAR* Name,FVector At,float Yaw,const TCHAR* Art)->AActor*{
+   AActor* A=Bit(Name,At,Yaw);if(!A)return nullptr;
+   UTexture2D* T=Painting(Art,nullptr);if(!T)return A;
+   auto* M=A->FindComponentByClass<UStaticMeshComponent>();
+   const auto& Slots=M->GetStaticMesh()->GetStaticMaterials();
+   static UMaterialInterface* Clear=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Env/M_Invisible.M_Invisible"));
+   for(int32 i=0;i<Slots.Num();++i){
+    const FString Slot=Slots[i].MaterialSlotName.ToString();
+    if(Slot.EndsWith(TEXT("_artwork")))M->SetMaterial(i,Picture(T,.035f));
+    // The scanned glass drew as a black sheet over the painting.
+    else if(Slot.EndsWith(TEXT("_glass"))&&Clear)M->SetMaterial(i,Clear);
+   }
+   return A;
+  };
   // Room indices: 0 hall, 1 kitchen, 2 dining, 3 living, 4 utility, 5 study, 6 stairwell,
   // 7 landing, 8 bathroom, 9 child's room, 10 bedroom, 11 office, 12 box room, 13 basement.
   // Living room: the set on its console under three pictures, a lamp by the sofa, an armchair turned to the screen.
@@ -836,7 +970,9 @@ void AShopPawn::BeginPlay(){
   Bit(TEXT("SM_Pot"),V(-760,560,90),0);Put(TEXT("SM_TrashBag"),V(-815,140,0),20);
   HouseActors.Add(Box(V(-575,320,1.2),{1.6,1.1,.012},RugBlue,nullptr,false));
   // Hall: a mirror and pictures, a runner down the middle.
-  Bit(TEXT("SM_Mirror"),V(-420,-88,110),90);Bit(TEXT("SM_Frame2"),V(250,89,140),-90);Bit(TEXT("SM_Frame3"),V(-100,-88,140),90);
+  // The hall's pictures: they hang crooked once Ace starts looping (House.cpp, ApplyGuilt).
+  HallFrames={Hang(TEXT("SM_Frame2"),V(-420,-88,140),90,TEXT("T_Painting_Lighthouse")),Hang(TEXT("SM_Frame2"),V(250,89,140),-90,TEXT("T_Painting_Path")),Bit(TEXT("SM_Frame3"),V(-100,-88,140),90)};
+  HallFrameRot.Reset();for(AActor* F:HallFrames)HallFrameRot.Add(F?F->GetActorRotation():FRotator::ZeroRotator);
   HouseActors.Add(Box(V(-200,0,1.2),{4.2,.9,.012},RugRed,nullptr,false));
   // Utility room: cleaning things on the crate, a stepladder, a basket.
   Bit(TEXT("SM_Cleaner"),V(-790,-200,63),0);Bit(TEXT("SM_Bleach"),V(-770,-190,63),30);Put(TEXT("SM_Ladder"),V(-460,-170,0),0);
@@ -844,7 +980,7 @@ void AShopPawn::BeginPlay(){
   // Study: a desk lamp over the books.
   TableLamp(5,V(-185,-572,76),TEXT("SM_DeskLamp"),FVector(-20,0,60),180);
   // Landing: a picture, a plant at the far end, a runner.
-  Bit(TEXT("SM_Frame1"),V(100,89,450),-90);Put(TEXT("SM_Plant2"),V(-790,50,340),0);
+  Hang(TEXT("SM_Frame1"),V(100,89,450),-90,TEXT("T_Painting_Dusk"));Put(TEXT("SM_Plant2"),V(-790,50,340),0);
   HouseActors.Add(Box(V(-250,0,341.2),{5,.9,.012},RugBlue,nullptr,false));
   // Bathroom: bottles by the bath, a plunger in the corner.
   Bit(TEXT("SM_Bleach"),V(-460,578,340),0);Bit(TEXT("SM_Cleaner"),V(-440,585,340),20);Bit(TEXT("SM_Plunger"),V(-330,140,340),0);
@@ -882,12 +1018,51 @@ void AShopPawn::BeginPlay(){
   MirrorCam->SetWorldLocationAndRotation(MirrorAt+FVector(4,0,0),FRotator::ZeroRotator);
   MirrorCam->FOVAngle=45;MirrorCam->TextureTarget=Target;MirrorCam->CaptureSource=SCS_FinalColorLDR;
   MirrorCam->bCaptureEveryFrame=false;MirrorCam->bCaptureOnMovement=false;MirrorCam->HiddenActors.Add(this);
+  MirrorCam->PostProcessSettings.bOverride_AutoExposureBias=true;
+  MirrorCam->PostProcessSettings.AutoExposureBias=-1.6f;
   MirrorCam->RegisterComponent();
   auto Glass=UMaterialInstanceDynamic::Create(PictureBase,this);
   Glass->SetTextureParameterValue(TEXT("Art"),Target);Glass->SetScalarParameterValue(TEXT("Dim"),.55f);
   // Negative width mirrors the image left to right.
-  HouseActors.Add(Box(MirrorAt,{.01,-.62,.82},Glass,nullptr,false));
+  // The capture already includes scene light. Avoid lighting the image again with the phone.
+  auto* MirrorPanel=Box(MirrorAt,{.01,-.62,.82},Glass,nullptr,false);
+  MirrorPanel->FindComponentByClass<UStaticMeshComponent>()->SetLightingChannels(false,true,false);
+  HouseActors.Add(MirrorPanel);
   HouseActors.Add(Box(MirrorAt-FVector(2,0,0),{.02,.7,.9},Steel,nullptr,false));
+  // Temporary anonymous portrait, separate from the first-person pawn and its phone.
+  Reflection=GetWorld()->SpawnActor<AActor>();
+  auto* PortraitRoot=NewObject<USceneComponent>(Reflection);
+  Reflection->SetRootComponent(PortraitRoot);PortraitRoot->RegisterComponent();
+  Reflection->SetActorHiddenInGame(true);
+  auto PortraitPart=[&](FVector At,FVector Dimensions,UMaterialInterface* Material){
+   auto* Piece=NewObject<UStaticMeshComponent>(Reflection);
+   Piece->SetupAttachment(PortraitRoot);Piece->SetStaticMesh(Ball);Piece->SetMaterial(0,Material);
+   Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);Piece->SetCastShadow(false);
+   Piece->SetVisibleInSceneCaptureOnly(true);Piece->SetRelativeLocation(At);
+   Piece->SetRelativeScale3D(Dimensions/100.);Piece->RegisterComponent();return Piece;
+  };
+  auto* SkinTone=Paint({.53f,.31f,.23f},.72f,.24f);
+  auto* Fringe=Paint({.025f,.017f,.023f},.8f,.2f);
+  auto* Sclera=Paint({.85f,.79f,.68f},.6f,.54f);
+  auto* Pupil=Paint({.013f,.009f,.014f},.55f,.1f);
+  auto* Collar=Paint({.038f,.067f,.094f},.8f,.22f);
+  PortraitPart({2,0,-34},{25,48,34},Collar);
+  PortraitPart({1,0,-15},{10,10,18},SkinTone);
+  PortraitPart({1,0,-18},{17,19,9},Collar);
+  PortraitPart({0,0,1},{19,17,23},SkinTone);
+  PortraitPart({-2,0,-4},{14,14,15},SkinTone);
+  PortraitPart({2,0,5},{20,19,20},Fringe);
+  PortraitPart({-7,3,8},{5,14,8},Fringe)->SetRelativeRotation(FRotator(0,0,-22));
+  PortraitPart({-9.4,0,-2},{2.7,2.2,4.5},SkinTone);
+  for(int Side:{-1,1}){
+   PortraitPart({0,Side*8.,-1},{3,2,5},SkinTone);
+   PortraitPart({-4,Side*7.,5},{6,4,13},Fringe)->SetRelativeRotation(FRotator(0,0,Side*12));
+   ReflectionEyes.Add(PortraitPart({-8.6,Side*3.65,0},{1.65,4.3,2.1},Sclera));
+   ReflectionEyes.Add(PortraitPart({-9.3,Side*3.48,0},{1.1,1.94,2.1},Pupil));
+   ReflectionEyes.Add(PortraitPart({-9.85,Side*3.48+.28,.35},{.3,.43,.43},Sclera));
+   ReflectionBrows.Add(PortraitPart({-9,Side*3.7,2.7},{.85,4.95,.77},Fringe));
+  }
+  ReflectionMouth=PortraitPart({-8.87,0,-5.5},{1,4,.45},Pupil);
   MirrorFigure=Figure(V(0,0,-5000));
   TArray<UPrimitiveComponent*> Prims;MirrorFigure->GetComponents(Prims);
   // Pale, so it shows in the glass, with a faint cold light of its own: the torch is pointed at the mirror.
@@ -910,7 +1085,7 @@ void AShopPawn::BeginPlay(){
  Put(TEXT("SM_Desk"),V(-200,-560,0),90);Put(TEXT("SM_Bookshelf"),V(-376,-350,0),0);Put(TEXT("SM_Chair"),V(-200,-480,0),-90);
  // Upper floor.
  Put(TEXT("SM_Bed"),V(720,400,340),180);Put(TEXT("SM_Wardrobe"),V(240,450,340),0);Put(TEXT("SM_Desk"),V(450,560,340),-90);
- Put(TEXT("SM_Bed"),V(-180,480,340),0,{.85f,.9f,1});Put(TEXT("SM_Wardrobe"),V(170,250,340),180);Put(TEXT("SM_Bookshelf"),V(-50,577,340),-90);
+ Put(TEXT("SM_Bed"),V(-180,480,340),0,{.85f,.9f,1});Put(TEXT("SM_Wardrobe"),V(170,250,340),180);Put(TEXT("SM_Bookshelf"),V(150,577,340),-90);
  Put(TEXT("SM_Bath"),V(-575,560,340),0);Put(TEXT("SM_Basin"),V(-840,300,340),0);
  Put(TEXT("SM_Desk"),V(-425,-560,340),90);Put(TEXT("SM_Bookshelf"),V(-827,-350,340),0);Put(TEXT("SM_Crate"),V(-150,-500,340),20);
  Put(TEXT("SM_Crate"),V(500,-500,340),0);Put(TEXT("SM_Crate"),V(700,-450,340),25);
@@ -933,11 +1108,34 @@ void AShopPawn::BeginPlay(){
  Item(TEXT("pills_0"),TEXT("pills"),V(-830,300,430),0,Prop(TEXT("SM_Pills"),V(-830,300,430),0,FVector(1),false));
  Item(TEXT("pills_1"),TEXT("pills"),V(-60,380,342),0,Prop(TEXT("SM_Pills"),V(-60,380,342),0,FVector(1),false));
  Item(TEXT("pills_2"),TEXT("pills"),V(-300,-450,Lived?-277.:-260.),0,Prop(TEXT("SM_Pills"),V(-300,-450,Lived?-277.:-260.),0,FVector(1),false));
- Item(TEXT("battery_0"),TEXT("battery pack"),V(-500,-520,Lived?64.:82.),1,Box(V(-500,-520,Lived?66.:84.),{.1,.06,.03},Gold,nullptr,false));
- Item(TEXT("battery_1"),TEXT("battery pack"),V(-150,-500,Lived?404.:422.),1,Box(V(-150,-500,Lived?406.:424.),{.1,.06,.03},Gold,nullptr,false));
+ // Modelled pickups (Tools/blender/house_detail.py), with the old blocks as a fallback. They cast shadows.
+ auto Pickup=[&](const TCHAR* PickMesh,FVector At,float Yaw,TFunctionRef<AActor*()> Else)->AActor*{
+  if(AActor* A=Prop(PickMesh,At,Yaw,FVector(1),false)){A->FindComponentByClass<UStaticMeshComponent>()->SetCastShadow(true);return A;}
+  return Else();
+ };
+ Item(TEXT("battery_0"),TEXT("battery pack"),V(-500,-520,Lived?64.:82.),1,Pickup(TEXT("SM_BatteryPack"),V(-500,-520,Lived?64.5:82.5),25,[&]{return Box(V(-500,-520,Lived?66.:84.),{.1,.06,.03},Gold,nullptr,false);}));
+ Item(TEXT("battery_1"),TEXT("battery pack"),V(-150,-500,Lived?404.:422.),1,Pickup(TEXT("SM_BatteryPack"),V(-150,-500,Lived?404.5:422.5),-40,[&]{return Box(V(-150,-500,Lived?406.:424.),{.1,.06,.03},Gold,nullptr,false);}));
  Item(TEXT("photo"),TEXT("photograph"),V(-575,330,77),2,Box(V(-575,330,77),{.18,.12,.01},Picture(KitchenArt,.5f),nullptr,false));
  Item(TEXT("card"),TEXT("blue card"),V(-200,-545,77),2,Box(V(-200,-545,77),{.1,.06,.005},Blue,nullptr,false));
- Item(TEXT("key"),TEXT("meter key"),V(-780,120,Lived?-276.:-258.),2,Box(V(-780,120,Lived?-276.:-258.),{.08,.03,.012},Gold,nullptr,false));
+ Item(TEXT("key"),TEXT("meter key"),V(-780,120,Lived?-276.:-258.),2,Pickup(TEXT("SM_MeterKey"),V(-780,120,(Lived?-277.:-259.)+.7),20,[&]{return Box(V(-780,120,Lived?-276.:-258.),{.08,.03,.012},Gold,nullptr,false);}));
+ // The key sits in a steel cash box with four combination wheels on its front (the code is the hour the phone rang).
+ {
+  const double BoxBase=Lived?-277.:-259.;
+  LockboxAt=V(-780,120,BoxBase+6);
+  if(AActor* Body=Prop(TEXT("SM_CashBox"),V(-780,120,BoxBase),0,FVector(1),false)){
+   Body->FindComponentByClass<UStaticMeshComponent>()->SetCastShadow(true);HouseActors.Add(Body);
+   LockLid=Prop(TEXT("SM_CashBoxLid"),V(-780,120,BoxBase),0,FVector(1),false);
+   if(LockLid){LockLid->FindComponentByClass<UStaticMeshComponent>()->SetCastShadow(true);HouseActors.Add(LockLid);}
+  }else{
+  HouseActors.Add(Box(V(-780,120,BoxBase+.5),{.34,.24,.01},Steel,nullptr,false));
+  for(double S:{-1.,1.}){
+   HouseActors.Add(Box(V(-780+S*16.5,120,BoxBase+6),{.01,.24,.12},Steel,nullptr,false));
+   HouseActors.Add(Box(V(-780,120+S*11.5,BoxBase+6),{.34,.01,.12},Steel,nullptr,false));
+  }
+  for(int k=0;k<4;++k)HouseActors.Add(Box(V(-780+17.3,120-6+k*4,BoxBase+6),{.006,.028,.035},k%2?Ink:Gold,Drum,false));
+  LockLid=Box(V(-780,120,BoxBase+12.6),{.35,.25,.012},Steel,nullptr,false);HouseActors.Add(LockLid);
+  }
+ }
  // The thing in the house, and the figure that is only there when you are not looking straight at it.
  Ghost=Figure(V(0,0,-5000));Peeker=Figure(V(0,0,-5000));
  }
@@ -981,12 +1179,8 @@ void SetCVar(const TCHAR* Name,const FString& Value){
 }
 void AShopPawn::ApplyUpscaler(){
  UpscalerDirty=false;
- // The DLSS blueprint library answers only after it saw PostEngineInit, which a packaged build fires before the
- // plugin loads (it then logs "should not be called before PostEngineInit" and says no). There, an NVIDIA GPU
- // with the DLSS plugin's console variable present counts as supported; the plugin falls back to TSR itself
- // if NGX cannot start.
- const bool DLSS=PluginQuery(TEXT("/Script/DLSSBlueprint.DLSSLibrary"),TEXT("IsDLSSSupported"))
-  ||(!GIsEditor&&IsRHIDeviceNVIDIA()&&IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Enable"))!=nullptr);
+ const bool DLSS=FModuleManager::Get().IsModuleLoaded(TEXT("DLSS")) &&
+  PluginQuery(TEXT("/Script/DLSSBlueprint.DLSSLibrary"),TEXT("IsDLSSSupported"));
  const bool FSR=IConsoleManager::Get().FindConsoleVariable(TEXT("r.FidelityFX.FSR.Enabled"))!=nullptr;
  // DLSS Frame Generation: 2x needs an RTX 40, 3x and 4x (Multi Frame Generation) an RTX 50 (EStreamlineDLSSGMode).
  int32 DLSSG=0;
@@ -1003,10 +1197,11 @@ void AShopPawn::ApplyUpscaler(){
  if((Use==2&&!DLSS)||(Use==3&&!FSR))Use=1;
  SetCVar(TEXT("r.NGX.DLSS.Enable"),Use==2?TEXT("1"):TEXT("0"));
  SetCVar(TEXT("r.FidelityFX.FSR.Enabled"),Use==3?TEXT("1"):TEXT("0"));
- // Above 1440p the GPU cannot hold native resolution (Evidence/House14F2160: p95 50 ms), so render 1440 lines
- // and upscale; at or below it the upscaler runs at native resolution as anti-aliasing (DLAA / native FSR).
- SetCVar(TEXT("r.ScreenPercentage"),FString::SanitizeFloat(ViewportY>1600?FMath::Clamp(1440.0/ViewportY*100.0,50.0,100.0):100.0));
- UpscalerActive=Use==2?TEXT("DLSS"):Use==3?TEXT("FSR"):TEXT("TSR");
+ // Explicit DLSS uses Quality. Auto preserves native AA through 1440p.
+ const double Percent=Use==2&&Upscaler==2?100.0*2/3:
+  ViewportY>1600?FMath::Clamp(1440.0/ViewportY*100.0,50.0,100.0):100.0;
+ SetCVar(TEXT("r.ScreenPercentage"),FString::SanitizeFloat(Percent));
+ UpscalerActive=Use==2?(Percent==100.0?TEXT("DLAA"):TEXT("DLSS")):Use==3?TEXT("FSR"):TEXT("TSR");
  // Frame generation: DLSS FG where supported (clamped to the card's maximum), else FSR FG (2x).
  int32 Gen=0;
  if(FrameGen>0&&DLSSG>0){
@@ -1046,6 +1241,7 @@ void AShopPawn::Die(const FString& Reason){
 }
 bool AShopPawn::Seen(const FString& Scene) const{ return State&&State->Story.Contains(TEXT("seen:")+Scene); }
 bool AShopPawn::PlayScene(const FString& Scene){
+ FillStoryVars();
  if(!State||Seen(Scene)||!Story.Start(Scene))return false;
  State->Story.AddUnique(TEXT("seen:")+Scene);
  Panel=11;Choice=0;
@@ -1132,8 +1328,13 @@ void AShopPawn::TickScare(float Dt){
  FVector Offset(0,0,(Steady?0.f:-FMath::Abs(FMath::Sin(Phase))*Stride*2.2f)+(Hidden?-102.f:0.f));
  FRotator Tilt(0,0,Steady?0.f:FMath::Sin(Phase*.5f)*Stride*.6f);
  if(Jolt>0){Offset+=FMath::VRand()*4.f*Jolt;Tilt.Roll+=FMath::FRandRange(-3.f,3.f)*Jolt;}
+ // Low sanity: the view drifts and rolls as if you can't stand straight, and tightens on each heartbeat.
+ float Unease=0.f,Pulse=0.f;
+ if(State&&State->House&&Panel==0&&!Steady){Unease=FMath::Square(FMath::Clamp((60.f-State->Sanity)/60.f,0.f,1.f));Pulse=HeartPulse();}
+ const float Now=GetWorld()->GetTimeSeconds();
+ Tilt.Roll+=FMath::Sin(Now*.43f)*2.4f*Unease;Tilt.Pitch+=FMath::Sin(Now*.29f)*.7f*Unease;
  View->SetRelativeLocationAndRotation(Offset,Tilt);
- View->SetFieldOfView(90.f-18.f*Jolt);
+ View->SetFieldOfView(90.f-18.f*Jolt-2.5f*Pulse);
 }
 void AShopPawn::Tick(float Dt){
  Super::Tick(Dt);
@@ -1227,7 +1428,7 @@ void AShopPawn::Tick(float Dt){
   TorchDead=TorchBurst=TorchCharge=0;Overloaded=false;Torch->SetIntensity(4500);Torch->SetVisibility(true);
   for(auto& L:StreetLights)if(L)L->SetVisibility(true);
   if(KitchenChair)KitchenChair->SetActorLocationAndRotation({1030,5720,0},FRotator::ZeroRotator);
-  View->PostProcessSettings.bOverride_ColorSaturation=false;View->PostProcessSettings.VignetteIntensity=.55f;View->PostProcessSettings.FilmGrainIntensity=.22f;View->PostProcessSettings.SceneFringeIntensity=.35f;
+  View->PostProcessSettings.bOverride_ColorSaturation=false;View->PostProcessSettings.VignetteIntensity=.55f;View->PostProcessSettings.FilmGrainIntensity=.22f;View->PostProcessSettings.SceneFringeIntensity=.35f;View->PostProcessSettings.bOverride_SceneColorTint=false;
   if(HouseGame)StartHouse();
  }
  else if(Hit(EKeys::C)||Alt)Load(TEXT("HSII_auto"));
@@ -1294,6 +1495,31 @@ void AShopPawn::Tick(float Dt){
   State->Position=FVector(-740,HouseY+175,92);State->Yaw=45;
   ApplyHouse();PlayScene(TEXT("s_kitchen"));return;
  }
+ if(Panel==2&&State->House){
+  // The opening card asks about HS of Death. Enter: never played (a fixed history). 1: set it yourself. 2: surprise me.
+  // Every path ends with the phone choice, then the house.
+  auto Begin=[&]{HistStep=PhoneStep;Choice=State->Handset;};
+  auto Start=[&]{Panel=0;HistStep=0;Save(TEXT("HSII_auto"));};
+  if(HistStep==0){
+   if(Use){HistoryDefault(false);Begin();}
+   else if(Hit(EKeys::One)||Hit(EKeys::Gamepad_FaceButton_Left)){HistoryDefault(false);HistStep=1;Choice=0;}
+   else if(Hit(EKeys::Two)||Hit(EKeys::Gamepad_FaceButton_Top)){HistoryDefault(true);Begin();}
+   return;
+  }
+  FString Question;const TArray<FString> Options=HistoryOptions(Question);
+  const int32 Count=FMath::Max(1,Options.Num());
+  Choice=FMath::Clamp(Choice,0,Count-1);
+  if(Up)Choice=(Choice+Count-1)%Count;
+  if(Down)Choice=(Choice+1)%Count;
+  int32 Pick=-1;
+  const FKey Numbers[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six};
+  for(int32 i=0;i<FMath::Min(Count,6);++i)if(Hit(Numbers[i]))Pick=i;
+  if(Pick<0&&Use)Pick=Choice;
+  if(Back){HistStep=HistStep==PhoneStep||HistStep<=1?0:HistStep-1;Choice=0;return;}
+  if(Pick>=0&&HistStep==PhoneStep){Choice=0;HistoryPick(Pick);Start();return;}
+  if(Pick>=0){Choice=0;if(HistoryPick(Pick))Begin();}
+  return;
+ }
  if(Panel==2||Panel==6){if(Use){Panel=Panel==2?0:1;if(!Panel)Save(TEXT("HSII_auto"));}return;}
  if(Panel==5){if(Use){Load(TEXT("HSII_auto"));} if(Back){Panel=1;} return;}
  if(Panel==4){
@@ -1344,7 +1570,7 @@ void AShopPawn::Tick(float Dt){
  }else{
   if(TorchCharge>0&&TorchCharge<.4f&&State->House&&State->Battery<=0){Message=TEXT("The phone is dead. Find a battery pack.");Notice=2;}
   else if(TorchCharge>0&&TorchCharge<.4f&&TorchDead<=0)Torch->ToggleVisibility();
-  else if(TorchCharge>0&&TorchCharge<.4f){Message=TEXT("The torch is dead. Give it a moment.");Notice=1.5f;}
+  else if(TorchCharge>0&&TorchCharge<.4f){Message=TEXT("The flashlight is dead. Give it a moment.");Notice=1.5f;}
   TorchCharge=0;
  }
  if(!ControlsAdded&&Controls)if(auto Sub=ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(C->GetLocalPlayer())){Sub->AddMappingContext(Controls,0);ControlsAdded=true;}
@@ -1719,9 +1945,22 @@ void AShopHUD::DrawHUD(){
   };
   if(P->Panel==2){
    DrawRect(FLinearColor::Black,0,0,W,H);
-   Center(TEXT("4:06\n\nYou wake in the dark. Somewhere downstairs, the phone is ringing.\nNobody else lives here."),H*.36f,1.4f,Paper);
-   Center(TEXT("Stay in the light. Rest by candles. Hide when it comes.\n\nEnter / A   Begin"),H*.68f,1.f,FLinearColor(.6f,.58f,.52f));
-   Buttons({{TEXT("Begin"),EKeys::Enter}});
+   const FLinearColor Dim(.6f,.58f,.52f);
+   if(P->HistStep==0){
+    Center(TEXT("4:06\n\nYou wake in the dark. Somewhere downstairs, the phone is ringing.\nNobody else lives here."),H*.3f,1.4f,Paper);
+    Center(TEXT("Stay in the light. Rest by candles. Hide when it comes."),H*.55f,1.f,Dim);
+    Center(TEXT("Enter / A    Begin  (new to HS of Death)\n1 / X    I played HS of Death: set my history\n2 / Y    Surprise me: the house decides who you lost"),H*.66f,1.f,Paper);
+    Buttons({{TEXT("Begin"),EKeys::Enter},{TEXT("My history"),EKeys::One},{TEXT("Surprise me"),EKeys::Two}});
+    return;
+   }
+   FString Question;const TArray<FString> Options=P->HistoryOptions(Question);
+   Center(Question,H*.26f,1.4f,Paper);
+   float Y=H*.4f;
+   for(int32 i=0;i<Options.Num();++i){
+    AddHit(W*.25f,Y,W*.5f,34*S,EKeys::Enter,i);
+    DrawText(FString::Printf(TEXT("%s %d.  %s"),i==P->Choice?TEXT(">"):TEXT("  "),i+1,*Options[i]),i==P->Choice?Paper:Dim,W*.25f,Y,Font,1.15f*S);Y+=34*S;
+   }
+   Center(TEXT("Number keys or Up / Down and Enter     Esc / B   back"),H*.9f,1.f,Dim);
    return;
   }
   if(P->Panel==6){
